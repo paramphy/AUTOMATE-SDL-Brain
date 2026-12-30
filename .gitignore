@@ -1,0 +1,16 @@
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.data/
+frontend/node_modules/
+frontend/dist/
+data/candidate_pool.csv
+data/recommendations.csv
+data/status.yaml
+data/control.yaml
+data/.active_learning.pid
+data/.dashboard_worker_launcher.pid
+data/.dashboard_api.pid
+data/logs/
+data/candidate_pool_backup_*.csv

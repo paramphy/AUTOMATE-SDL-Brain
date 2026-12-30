@@ -1,0 +1,213 @@
+# Standalone Active Learning Workbench v1
+
+A local, CSV-driven Ax/BoTorch active-learning worker with a **React + TypeScript dashboard**. The interface uses embedded Recharts visualizations and a visual language aligned with the AUTOMATE-SDL Control Center and Campaign Manager.
+
+This is a separate application. It does not import from, write to, or communicate with the AUTOMATE-SDL repository, backend, database, or station agents. Only the dashboard presentation layer was replaced; the active-learning engine and its CSV/YAML workflow remain the same.
+
+## What is included
+
+- **Frontend:** React 18, TypeScript, Vite, Recharts, and Lucide icons.
+- **Dashboard API:** FastAPI, serving the built React application and exposing local endpoints for status, CSV import, worker controls, tables, downloads, and logs.
+- **Active-learning worker:** Existing Python Ax/BoTorch implementation, using independent exact Gaussian Processes and `qNegIntegratedPosteriorVariance` for global uncertainty reduction.
+- **Data exchange:** Human-readable `candidate_pool.csv`, append-only `recommendations.csv`, `status.yaml`, and `control.yaml`.
+
+## 1. Installation
+
+### Windows
+
+Install Python 3.12 and Node.js 20 or newer (Node.js LTS is recommended). Open PowerShell in this directory and run:
+
+```powershell
+.\setup_windows.ps1
+```
+
+The setup script creates `.venv`, installs CPU PyTorch and the Python requirements, installs the React dependencies, and builds the frontend.
+
+### Linux / macOS
+
+Install Python 3.12, Node.js 20 or newer, and npm, then run:
+
+```bash
+./setup_unix.sh
+```
+
+CUDA is not required. The worker uses CPU PyTorch.
+
+## 2. Start the dashboard
+
+### Windows
+
+```powershell
+.\start_dashboard.ps1
+```
+
+### Linux / macOS
+
+```bash
+./start_dashboard.sh
+```
+
+The dashboard opens at:
+
+```text
+http://127.0.0.1:8765
+```
+
+The local FastAPI server serves the built React application. It starts the Ax/BoTorch worker as a separate process when you select **Start worker** in the dashboard. Closing the browser does not stop the worker. Use the dashboard's **Stop** control to request a clean stop.
+
+## 3. Development mode (optional)
+
+Open two terminals from the project directory.
+
+Terminal 1 — start the local API:
+
+```powershell
+.\.venv\Scripts\python.exe .\run_dashboard.py
+```
+
+Terminal 2 — start Vite:
+
+```powershell
+cd frontend
+npm run dev
+```
+
+Open `http://127.0.0.1:5173`. Vite proxies `/api` requests to the FastAPI server on port 8765. After frontend changes, create the production build with `npm run build` inside `frontend/`.
+
+## 4. Configure the candidate CSV
+
+Edit `config.yaml` so its column names match your Sobol-generated candidate pool and measurement-export CSV.
+
+```yaml
+candidate_id_column: candidate_id
+experiment_status_column: experiment_status
+
+parameter_columns:
+  - temperature_C
+  - composition_fraction
+
+outcome_columns:
+  - bandgap_eV
+  - sheet_resistance_ohm_sq
+```
+
+The parameter and outcome names above are examples. Replace them with the actual column names used in your study. All parameter columns must be numeric and populated for every candidate. Outcome columns can be blank until measured.
+
+The demo pool is already included at `data/candidate_pool.csv` (96 rows: 16 synthetic completed measurements and 80 unmeasured candidates). Its columns match the default `config.yaml`.
+
+## 5. Candidate CSV contract
+
+The source-of-truth file is:
+
+```text
+data/candidate_pool.csv
+```
+
+Required columns:
+
+- One unique, stable candidate ID (`candidate_id` by default).
+- Every configured numeric input parameter.
+- Every configured numeric outcome column. Leave cells blank until a measurement exists.
+- An `experiment_status` column is recommended.
+
+Use these status values:
+
+| Value | Meaning |
+|---|---|
+| `NOT_STARTED` | Candidate is available but has not been selected/executed. |
+| `RUNNING` | The experiment is being executed. |
+| `COMPLETED` | Measurement results are ready. |
+| `FAILED` | The candidate experiment failed and should not be selected again. |
+| `SKIPPED` | The candidate was deliberately skipped. |
+
+When the status column is present, mark a measured experiment as `COMPLETED` even when one outcome is missing. The corresponding GP uses that experiment for outcomes that are present. If the status column is omitted, a row is considered completed only when every outcome is populated.
+
+**File ownership:** the worker reads `candidate_pool.csv` only. It never changes candidate parameters or measurement cells. The dashboard's CSV importer validates the complete candidate pool and backs up the previous file before replacing it. Import the full pool, not just the newly measured rows. To return new experimental results, update the same CSV in your preferred spreadsheet editor, save the complete pool, and import that updated file through the dashboard. The file is replaced atomically, so the worker reads either the previous complete CSV or the updated complete CSV, never a half-written file.
+
+## 6. Dashboard sections
+
+- **Overview:** candidate counts, worker controls, global posterior uncertainty history, latest acquisition batch, parameter-space coverage, and outcome model state.
+- **Candidate pool:** import and download the full CSV, filter by experiment status, and inspect candidate parameters/results.
+- **Recommendations:** inspect the rolling recommendation history and acquisition scores, or download the recommendation CSV.
+- **Model & convergence:** inspect per-outcome observations, standardized posterior uncertainty, global uncertainty trend, measured-data plots, and the advisory plateau flag.
+- **Worker logs:** view the worker log and the file-based workspace contract.
+
+The embedded plots are based on recorded information: the uncertainty curve comes from `status.yaml`, parameter-space points come from the candidate CSV, observed-value scatter plots use measured outcomes, and acquisition bars come from `recommendations.csv`. The dashboard does not fabricate GP prediction curves or confidence intervals; the current worker does not persist those predictions.
+
+## 7. Run the worker from the terminal (optional)
+
+The dashboard normally starts the worker for you. You can also run it directly:
+
+```powershell
+.\.venv\Scripts\python.exe .\run.py
+```
+
+To run a single cycle and exit:
+
+```powershell
+.\.venv\Scripts\python.exe .\run.py --once
+```
+
+Control commands can also be sent from a second terminal:
+
+```powershell
+.\.venv\Scripts\python.exe .\run.py --status
+.\.venv\Scripts\python.exe .\run.py --pause
+.\.venv\Scripts\python.exe .\run.py --resume
+.\.venv\Scripts\python.exe .\run.py --stop
+```
+
+Pause/stop are file-based commands. The worker reads `data/control.yaml` on each polling cycle. A stopped worker can be started again from the dashboard or terminal; the command is reset to `START` when a new process is launched.
+
+## 8. Output files
+
+```text
+data/
+├── candidate_pool.csv       # Your candidate design + results; worker reads only
+├── recommendations.csv      # Append-only recommendation history
+├── status.yaml              # Worker, model, counts, uncertainty and convergence status
+├── control.yaml             # START / PAUSE / RESUME / STOP commands
+└── logs/
+    ├── active_learning.log  # Ax/BoTorch worker log
+    └── dashboard_api.log    # Local FastAPI log
+```
+
+Each recommendation row includes candidate ID, iteration, batch order, parameter values, per-outcome qNIPV values, combined acquisition score, recommendation status, and timestamp.
+
+## 9. Model and stopping interpretation
+
+- Each outcome is modelled by an independent exact Gaussian Process.
+- Inputs that are constant across the candidate pool are excluded from model dimensions and retained in each recommendation row.
+- Outcomes are standardized independently before fitting, so the global acquisition score does not directly mix incompatible physical units.
+- `qNegIntegratedPosteriorVariance` scores candidates by expected reduction of integrated posterior variance over the complete candidate pool.
+- A batch is selected greedily. Each selected candidate is passed as `X_pending` when scoring the next candidate in that batch.
+- `status.yaml` records mean posterior standard deviation over the candidate pool for each outcome, relative to its initial fitted baseline.
+- `PLATEAU_CANDIDATE` is advisory. It does not automatically stop the worker. Review model uncertainty, measurement quality, and scientific coverage before ending a study.
+
+Exact GPs suit this first version and small-to-moderate measured datasets. Monitor model fitting and acquisition time as the number of measurements grows. This version does not automatically switch to sparse or variational GPs.
+
+## 10. Configuration options
+
+| Setting | Default | Purpose |
+|---|---:|---|
+| `minimum_observations_per_metric` | 8 | Minimum usable measurements for each outcome GP. |
+| `batch_size` | 5 | Candidates proposed per rolling batch. |
+| `poll_interval_seconds` | 10 | Time between candidate/control file checks. |
+| `score_chunk_size` | 16 | Candidate chunk size during qNIPV scoring. |
+| `random_seed` | 20261230 | Ax and NumPy/PyTorch seed. |
+| `convergence_window` | 4 | Model updates used for plateau review. |
+| `plateau_relative_change` | 0.01 | Relative change below which uncertainty reduction is considered small. |
+
+This version supports one local workspace/candidate pool per project directory.
+
+## 11. Run the tests
+
+For development checks, install the optional test dependencies and run the test suite:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+$env:PYTHONPATH = "src"
+.\.venv\Scripts\python.exe -m pytest -q
+```
+
+The test requirements are separate from the normal dashboard installation.

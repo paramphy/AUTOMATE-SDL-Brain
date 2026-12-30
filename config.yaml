@@ -1,0 +1,27 @@
+# Standalone active-learning configuration.
+# Edit the column names below to match your Sobol candidate CSV.
+workspace: data
+
+candidate_id_column: candidate_id
+experiment_status_column: experiment_status
+
+# Numeric inputs defining the candidate design space.
+parameter_columns:
+  - temperature_C
+  - composition_fraction
+
+# Measured properties to model. Each outcome gets its own Gaussian Process.
+outcome_columns:
+  - bandgap_eV
+  - sheet_resistance_ohm_sq
+
+# Rolling-batch and model settings.
+minimum_observations_per_metric: 8
+batch_size: 5
+poll_interval_seconds: 10
+score_chunk_size: 16
+random_seed: 20261230
+
+# A review flag only. A plateau does not stop the worker automatically.
+convergence_window: 4
+plateau_relative_change: 0.01
