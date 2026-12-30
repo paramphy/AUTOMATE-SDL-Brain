@@ -416,28 +416,6 @@ function App() {
     }
   }
 
-  const handleImport = async (file?: File) => {
-    if (!file) return
-    setBusyCommand('IMPORT')
-    setNotice('')
-    setError('')
-    try {
-      const result = await api.importCandidates(file)
-      setNotice(`${result.message}${result.backup ? ' Previous candidate pool backed up.' : ''}`)
-      setCandidatePage(1)
-      setCandidateFilter('ALL')
-      await refresh(true)
-      if (section === 'candidates') {
-        const page = await api.candidates(0, 25, 'ALL')
-        setCandidateResult(page)
-      }
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : 'Could not import the candidate CSV.')
-    } finally {
-      setBusyCommand('')
-    }
-  }
-
   const handleSetCandidatePath = async () => {
     setBusyCommand('SOURCE')
     setNotice('')

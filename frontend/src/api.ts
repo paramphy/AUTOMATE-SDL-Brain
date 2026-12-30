@@ -41,7 +41,6 @@ export const api = {
     request<PageResult<RecommendationRow>>(`/api/recommendations?offset=${offset}&limit=${limit}`),
   control: (command: 'START' | 'PAUSE' | 'RESUME' | 'STOP') =>
     request<{ message: string; pid: number | null; worker_alive: boolean }>(`/api/worker/${command}`, { method: 'POST' }),
-  importCandidates: (file: File) => request<{ message: string; rows: number; backup: string | null }>('/api/candidates/import', { method: 'POST', body: file }),
   logs: (kind = 'worker', limit = 250) =>
     request<{ kind: string; lines: string[] }>(`/api/logs?kind=${kind}&limit=${limit}`),
 }

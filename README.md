@@ -93,15 +93,23 @@ outcome_columns:
 
 The parameter and outcome names above are examples. Replace them with the actual column names used in your study. All parameter columns must be numeric and populated for every candidate. Outcome columns can be blank until measured.
 
-The demo pool is already included at `data/candidate_pool.csv` (96 rows: 16 synthetic completed measurements and 80 unmeasured candidates). Its columns match the default `config.yaml`.
+The demo pool is included as `data/candidate_pool.csv`. You can enter its full path in the dashboard to try the system, or select your own Sobol-generated CSV.
 
-## 5. Candidate CSV contract
+## 5. Select the candidate CSV
 
-The source-of-truth file is:
+Open **Candidate Pool** (or **Overview**) and enter the full path to the CSV for the current experiment, for example:
 
 ```text
-data/candidate_pool.csv
+C:\\Experiments\\CuS-ZnS\\candidate_pool.csv
 ```
+
+Click **Use this CSV**. The dashboard validates the file against the configured candidate ID, parameter, and outcome columns, then saves only its path in `config.local.yaml`. This machine-specific file is ignored by Git. The selected CSV is read directly; it is not copied or modified by the worker.
+
+Each selected CSV gets its own output folder under `data/runs/`, keyed to its full path. When you switch experiments, the recommendation history, status, controls, and logs stay separate. Select the previous path again to return to its workspace.
+
+The legacy default remains `data/candidate_pool.csv` if no local path has been selected.
+
+## 6. Candidate CSV contract
 
 Required columns:
 
@@ -122,12 +130,12 @@ Use these status values:
 
 When the status column is present, mark a measured experiment as `COMPLETED` even when one outcome is missing. The corresponding GP uses that experiment for outcomes that are present. If the status column is omitted, a row is considered completed only when every outcome is populated.
 
-**File ownership:** the worker reads `candidate_pool.csv` only. It never changes candidate parameters or measurement cells. The dashboard's CSV importer validates the complete candidate pool and backs up the previous file before replacing it. Import the full pool, not just the newly measured rows. To return new experimental results, update the same CSV in your preferred spreadsheet editor, save the complete pool, and import that updated file through the dashboard. The file is replaced atomically, so the worker reads either the previous complete CSV or the updated complete CSV, never a half-written file.
+**File ownership:** the worker reads the selected CSV only. It never changes candidate parameters or measurement cells. Update the same CSV in your preferred spreadsheet editor and save the complete candidate pool; the worker detects the new measured outcomes on its next polling cycle.
 
 ## 6. Dashboard sections
 
 - **Overview:** candidate counts, worker controls, global posterior uncertainty history, latest acquisition batch, parameter-space coverage, and outcome model state.
-- **Candidate pool:** import and download the full CSV, filter by experiment status, and inspect candidate parameters/results.
+- **Candidate pool:** set the local CSV path, download the selected CSV, filter by experiment status, and inspect candidate parameters/results.
 - **Recommendations:** inspect the rolling recommendation history and acquisition scores, or download the recommendation CSV.
 - **Model & convergence:** inspect per-outcome observations, standardized posterior uncertainty, global uncertainty trend, measured-data plots, and the advisory plateau flag.
 - **Worker logs:** view the worker log and the file-based workspace contract.
@@ -198,7 +206,7 @@ Exact GPs suit this first version and small-to-moderate measured datasets. Monit
 | `convergence_window` | 4 | Model updates used for plateau review. |
 | `plateau_relative_change` | 0.01 | Relative change below which uncertainty reduction is considered small. |
 
-This version supports one local workspace/candidate pool per project directory.
+Each selected CSV gets its own output workspace under `data/runs/`, preventing results from different experiments from mixing.
 
 ## 11. Run the tests
 
