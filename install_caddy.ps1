@@ -21,7 +21,24 @@ $Builds = @{
     }
 }
 
-$ArchitectureName = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
+$ArchitectureName = ''
+try {
+    $ArchitectureName = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
+}
+catch {
+    # Compatibility fallback for older Windows PowerShell / .NET runtimes.
+    $NativeArchitecture = $env:PROCESSOR_ARCHITEW6432
+    if (-not $NativeArchitecture) {
+        $NativeArchitecture = $env:PROCESSOR_ARCHITECTURE
+    }
+    if ($NativeArchitecture -match 'ARM64') {
+        $ArchitectureName = 'Arm64'
+    }
+    elseif ($NativeArchitecture -match 'AMD64') {
+        $ArchitectureName = 'X64'
+    }
+}
+
 if ($ArchitectureName -eq 'X64') {
     $Build = $Builds.X64
 }
@@ -65,6 +82,12 @@ try {
     $ExtractDirectory = Join-Path $TemporaryDirectory 'extracted'
 
     Write-Host "Downloading official Caddy v$Version for Windows $ArchitectureName..."
+    try {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    }
+    catch {
+        # Newer PowerShell versions use modern TLS defaults.
+    }
     Invoke-WebRequest -Uri $Build.Url -OutFile $Archive -UseBasicParsing
 
     $ActualSha512 = (Get-FileHash -Path $Archive -Algorithm SHA512).Hash.ToLowerInvariant()
