@@ -74,6 +74,7 @@ export type RecommendationRow = Record<string, string | number | null | undefine
 export type DashboardPayload = {
   config: ActiveLearningConfig
   workspace: string
+  candidate_csv_path: string
   candidate_exists: boolean
   recommendations_exists: boolean
   counts: CandidateCounts

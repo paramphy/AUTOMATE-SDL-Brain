@@ -17,6 +17,11 @@ def load_config(config_path: Path) -> dict[str, Any]:
     config = yaml.safe_load(config_path.read_text(encoding="utf-8")) or {}
     if not isinstance(config, dict):
         raise ValueError("config.yaml must contain a YAML mapping.")
+    local_config_path = config_path.with_name("config.local.yaml")
+    if local_config_path.is_file():
+        local_config = yaml.safe_load(local_config_path.read_text(encoding="utf-8")) or {}
+        if isinstance(local_config, dict) and local_config.get("candidate_csv_path"):
+            config["candidate_csv_path"] = str(local_config["candidate_csv_path"])
     return config
 
 

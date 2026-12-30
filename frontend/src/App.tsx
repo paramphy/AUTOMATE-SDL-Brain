@@ -11,7 +11,6 @@ import {
   CircleDot,
   Clock3,
   Database,
-  FileUp,
   FlaskConical,
   Gauge,
   LayoutDashboard,
@@ -154,6 +153,40 @@ function Panel({ title, subtitle, action, children, className = '' }: { title: s
       </div>
       {children}
     </section>
+  )
+}
+
+function CandidateSourcePanel({ path, activePath, onPathChange, onApply, busy, workerAlive, workspace }: {
+  path: string
+  activePath: string
+  onPathChange: (value: string) => void
+  onApply: () => void
+  busy: boolean
+  workerAlive: boolean
+  workspace: string
+}) {
+  return (
+    <Panel title="Candidate CSV source" subtitle="Enter the full local path to the CSV for this experiment." className="file-panel">
+      <div style={{ display: 'flex', gap: 9, flexWrap: 'wrap', margin: '4px 0 10px' }}>
+        <input
+          value={path}
+          onChange={(event) => onPathChange(event.target.value)}
+          placeholder="C:\\Data\\experiment\\candidate_pool.csv"
+          aria-label="Candidate CSV file path"
+          spellCheck={false}
+          disabled={workerAlive || busy}
+          style={{ flex: '1 1 420px', minWidth: 220, height: 37, border: '1px solid #dce3ec', borderRadius: 7, background: workerAlive ? '#f7f9fb' : '#fff', color: '#34445a', padding: '8px 11px', font: "11px 'DM Sans', sans-serif" }}
+        />
+        <button className="action primary" onClick={onApply} disabled={workerAlive || busy || !path.trim()}>
+          {busy ? 'Checking CSV…' : 'Use this CSV'}
+        </button>
+      </div>
+      <div className="file-rule"><Database size={14} /> The worker reads this file directly and never modifies it. Stop the worker before switching files.</div>
+      <div style={{ display: 'grid', gap: 4, marginTop: 10, color: '#8995a5', fontSize: 10, overflowWrap: 'anywhere' }}>
+        <span><b style={{ color: '#596a80' }}>Active file:</b> {activePath || 'No CSV selected'}</span>
+        <span><b style={{ color: '#596a80' }}>Output workspace:</b> {workspace}</span>
+      </div>
+    </Panel>
   )
 }
 
@@ -309,12 +342,14 @@ function App() {
   const [recommendationResult, setRecommendationResult] = useState<PageResult<RecommendationRow> | null>(null)
   const [metric, setMetric] = useState('')
   const [logs, setLogs] = useState<string[]>([])
+  const [candidatePath, setCandidatePath] = useState('')
 
   const refresh = useCallback(async (quiet = false) => {
     if (quiet) setRefreshing(true)
     try {
       const payload = await api.dashboard()
       setData(payload)
+      setCandidatePath((current) => current || payload.candidate_csv_path || '')
       setError('')
       setMetric((current) => current || payload.config.outcome_columns[0] || '')
     } catch (caught) {
@@ -381,14 +416,13 @@ function App() {
     }
   }
 
-  const handleImport = async (file?: File) => {
-    if (!file) return
-    setBusyCommand('IMPORT')
+  const handleSetCandidatePath = async () => {
+    setBusyCommand('SOURCE')
     setNotice('')
     setError('')
     try {
-      const result = await api.importCandidates(file)
-      setNotice(`${result.message}${result.backup ? ' Previous candidate pool backed up.' : ''}`)
+      const result = await api.setCandidatePath(candidatePath.trim())
+      setNotice(result.message)
       setCandidatePage(1)
       setCandidateFilter('ALL')
       await refresh(true)
@@ -397,11 +431,15 @@ function App() {
         setCandidateResult(page)
       }
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : 'Could not import the candidate CSV.')
+      setError(caught instanceof Error ? caught.message : 'Could not set the candidate CSV path.')
     } finally {
       setBusyCommand('')
     }
   }
+
+  useEffect(() => {
+    if (data?.candidate_csv_path) setCandidatePath(data.candidate_csv_path)
+  }, [data?.candidate_csv_path])
 
   const currentSection = NAV_ITEMS.find((item) => item.id === section)
   const history = data?.history || data?.status.history || []
@@ -476,6 +514,7 @@ function App() {
 
           {section === 'overview' && data ? <>
             <PageHeading title="Active learning overview" description="Global uncertainty exploration across the candidate design space." aside={<div className="updated-label"><Clock3 size={13} /> Updated {formatTime(data.status.last_updated || data.last_updated)}</div>} />
+            <CandidateSourcePanel path={candidatePath} activePath={data.candidate_csv_path} onPathChange={setCandidatePath} onApply={() => void handleSetCandidatePath()} busy={busyCommand === 'SOURCE'} workerAlive={data.worker_alive} workspace={data.workspace} />
             <div className="stats-grid">
               <StatCard icon={<FlaskConical />} label="Candidate experiments" value={data.counts.total} hint="Total design space" />
               <StatCard icon={<CheckCircle2 />} label="Measured candidates" value={data.counts.completed} hint={`${data.counts.total ? formatPercent(data.counts.completed / data.counts.total) : '0%'} of candidate pool`} tone="green" />
@@ -493,7 +532,7 @@ function App() {
                 </div>
               </div>
               <div className="worker-controls">
-                <button className="action primary" disabled={!!busyCommand || data.worker_alive} onClick={() => void handleControl('START')}><Play size={13} /> {busyCommand === 'START' ? 'Starting…' : 'Start worker'}</button>
+                <button className="action primary" disabled={!!busyCommand || data.worker_alive || !data.candidate_exists} onClick={() => void handleControl('START')}><Play size={13} /> {busyCommand === 'START' ? 'Starting…' : 'Start worker'}</button>
                 <button className="action" disabled={!!busyCommand || !data.worker_alive || String(data.status.state).toUpperCase() === 'PAUSED'} onClick={() => void handleControl('PAUSE')}><Pause size={13} /> Pause</button>
                 <button className="action" disabled={!!busyCommand || (!data.worker_alive && !['PAUSED', 'STOPPED'].includes(String(data.status.state).toUpperCase()))} onClick={() => void handleControl('RESUME')}><Play size={13} /> Resume</button>
                 <button className="action danger" disabled={!!busyCommand || !data.worker_alive} onClick={() => void handleControl('STOP')}><Square size={12} /> Stop</button>
@@ -544,14 +583,10 @@ function App() {
 
           {section === 'candidates' && data ? <>
             <PageHeading title="Candidate pool" description="The complete Sobol design and its measured outcomes. The worker reads this file but never edits it." aside={<StatusPill value={data.candidate_exists ? 'CSV loaded' : 'CSV missing'} />} />
-            <Panel title="Candidate pool file" subtitle={`Workspace: ${data.workspace}`} className="file-panel">
+            <CandidateSourcePanel path={candidatePath} activePath={data.candidate_csv_path} onPathChange={setCandidatePath} onApply={() => void handleSetCandidatePath()} busy={busyCommand === 'SOURCE'} workerAlive={data.worker_alive} workspace={data.workspace} />
+            <Panel title="Candidate pool summary" subtitle="Live counts from the selected CSV file." className="file-panel">
               <div className="file-tools">
-                <label className={`upload-control ${busyCommand === 'IMPORT' ? 'disabled' : ''}`}>
-                  <FileUp size={15} /> {busyCommand === 'IMPORT' ? 'Importing CSV…' : 'Import candidate CSV'}
-                  <input type="file" accept=".csv,text/csv" disabled={!!busyCommand} onChange={(event) => { void handleImport(event.target.files?.[0]); event.currentTarget.value = '' }} />
-                </label>
                 <a className="action" href="/api/download/candidates"><ArrowDownToLine size={14} /> Download current CSV</a>
-                <div className="file-rule"><Database size={14} /> Import replaces the full pool; the previous file is backed up automatically.</div>
               </div>
               <div className="file-stats"><span><b>{data.counts.total.toLocaleString()}</b> candidates</span><span><b>{data.counts.completed.toLocaleString()}</b> completed</span><span><b>{data.counts.running.toLocaleString()}</b> running</span><span><b>{data.counts.not_started.toLocaleString()}</b> not started</span><span><b>{data.counts.failed.toLocaleString()}</b> failed</span></div>
             </Panel>
