@@ -106,7 +106,7 @@ You can also run the three services separately when debugging:
 
 Open `http://127.0.0.1:8080`. The direct service ports remain available for troubleshooting: Vite at `5173` and FastAPI at `8765`.
 
-The production launcher remains `start_dashboard.ps1` / `start_dashboard.sh`; it builds React and serves the built UI through FastAPI at `http://127.0.0.1:8765`. On Windows, the bundled local Caddy runtime is used only for the unified development URL. Linux/macOS users continue to provide Caddy through their system package manager.
+The production launcher remains `start_dashboard.ps1` / `start_dashboard.sh`; it builds React and serves the built UI through FastAPI at `http://127.0.0.1:8765`. On Windows, the locally managed Caddy runtime is used only for the unified development URL. Linux/macOS users continue to provide Caddy through their system package manager.
 
 ## 4. Configure the candidate CSV
 
