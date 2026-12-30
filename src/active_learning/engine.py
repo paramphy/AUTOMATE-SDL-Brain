@@ -14,6 +14,7 @@ import yaml
 
 from ax.api.client import Client
 from ax.api.configs import RangeParameterConfig
+from .campaign import load_campaign_data
 from .models.registry import create_model_adapter
 from .paths import resolve_workspace_paths
 
@@ -59,10 +60,11 @@ def atomic_write_csv(frame: pd.DataFrame, path: Path) -> None:
 
 
 class ActiveLearningEngine:
-    """CSV-driven, rolling-batch global-uncertainty active learner.
+    """Campaign-driven, rolling-batch global-uncertainty active learner.
 
-    `candidate_pool.csv` is the source of truth and is never modified by this
-    class. The engine writes only recommendations, control and status files.
+    The selected campaign's experimental_data.csv is the source of truth and is
+    never modified by this class. The engine writes only Brain-owned
+    recommendations, control and status files outside the campaign directory.
     """
 
     def __init__(self, config: dict[str, Any], project_root: Path):
@@ -70,7 +72,9 @@ class ActiveLearningEngine:
         self.project_root = project_root.resolve()
         resolved_paths = resolve_workspace_paths(self.project_root, config)
         self.workspace = resolved_paths["workspace"]
+        self.campaign_path = resolved_paths["campaign"]
         self.candidate_file = resolved_paths["candidate"]
+        self.index_file = resolved_paths["index"]
         self.recommendation_file = resolved_paths["recommendations"]
         self.status_file = resolved_paths["status"]
         self.control_file = resolved_paths["control"]
@@ -78,7 +82,7 @@ class ActiveLearningEngine:
         self.log_file = resolved_paths["worker_log"]
         self.pid_file = resolved_paths["worker_pid"]
 
-        self.id_column = str(config.get("candidate_id_column", "candidate_id"))
+        self.id_column = str(config.get("candidate_id_column", "candidate_index"))
         self.status_column = str(config.get("experiment_status_column", "experiment_status"))
         self.parameter_columns = list(config.get("parameter_columns") or [])
         self.outcome_columns = list(config.get("outcome_columns") or [])
@@ -98,8 +102,6 @@ class ActiveLearningEngine:
         self.acquisition_name = self.model_adapter.acquisition_name
         self.score_prefix = self.model_adapter.score_prefix
 
-        if not self.parameter_columns:
-            raise ValueError("config.yaml must define at least one parameter_columns entry.")
         if not self.outcome_columns:
             raise ValueError("config.yaml must define at least one outcome_columns entry.")
         if len(set(self.parameter_columns)) != len(self.parameter_columns):
@@ -128,49 +130,20 @@ class ActiveLearningEngine:
     # CSV input and experiment state
     # ------------------------------------------------------------------
     def load_candidate_pool(self) -> pd.DataFrame:
-        if not self.candidate_file.is_file():
+        if self.campaign_path is None:
             raise FileNotFoundError(
-                f"Candidate file not found: {self.candidate_file}. "
-                "Select the CSV in the dashboard or set candidate_csv_path in config.local.yaml."
+                "No campaign directory is selected. Select a directory containing "
+                "experiment_index.yaml and experimental_data.csv in the dashboard."
             )
-
-        frame = pd.read_csv(self.candidate_file, dtype={self.id_column: "string"})
-        required = [self.id_column, *self.parameter_columns, *self.outcome_columns]
-        missing = [name for name in required if name not in frame.columns]
-        if missing:
-            raise ValueError("candidate_pool.csv is missing columns: " + ", ".join(missing))
-        if frame.empty:
-            raise ValueError("candidate_pool.csv contains no candidates.")
-
-        ids = frame[self.id_column]
-        if ids.isna().any() or ids.astype(str).str.strip().eq("").any():
-            raise ValueError(f"Every row needs a non-empty {self.id_column}.")
-        frame[self.id_column] = ids.astype(str).str.strip()
-        duplicated = frame[self.id_column].duplicated(keep=False)
-        if duplicated.any():
-            examples = frame.loc[duplicated, self.id_column].head(8).tolist()
-            raise ValueError(f"Candidate IDs must be unique. Duplicates include: {examples}")
-
-        for column in [*self.parameter_columns, *self.outcome_columns]:
-            frame[column] = pd.to_numeric(frame[column], errors="coerce")
-
-        bad_parameters = frame[self.parameter_columns].isna().any(axis=1)
-        if bad_parameters.any():
-            bad_ids = frame.loc[bad_parameters, self.id_column].head(8).tolist()
-            raise ValueError(
-                "All input parameters must be numeric and populated. Invalid candidates: "
-                + ", ".join(bad_ids)
+        try:
+            frame, _index, parameter_columns = load_campaign_data(
+                self.campaign_path,
+                self.config,
             )
-        input_values = frame[self.parameter_columns].to_numpy(dtype=float)
-        if not np.isfinite(input_values).all():
-            raise ValueError("Input parameters contain infinity or non-finite values.")
+        except (OSError, ValueError) as error:
+            raise ValueError(f"Could not load campaign data: {error}") from error
 
-        # Outcome cells may be blank or NaN while an experiment has not yet run.
-        for column in self.outcome_columns:
-            values = frame[column].to_numpy(dtype=float)
-            if np.isinf(values).any():
-                raise ValueError(f"Outcome column {column} contains infinity.")
-
+        self.parameter_columns = parameter_columns
         return frame.reset_index(drop=True)
 
     def candidate_states(self, frame: pd.DataFrame) -> pd.Series:
@@ -617,8 +590,9 @@ class ActiveLearningEngine:
         if not pending.empty:
             status["phase"] = "WAITING_FOR_RESULTS"
             status["message"] = (
-                "Waiting for the current recommendation batch. Update candidate_pool.csv "
-                "with measured outcomes and experiment_status before another batch is selected."
+                "Waiting for the current recommendation batch. Update the selected campaign's "
+                "experimental_data.csv with measured outcomes and experiment_status "
+                "before another batch is selected."
             )
             return self.write_status(previous_status, **status)
 
@@ -657,7 +631,7 @@ class ActiveLearningEngine:
             status.update({
                 "state": "COMPLETED",
                 "phase": "POOL_EXHAUSTED",
-                "message": "No eligible unmeasured candidates remain in candidate_pool.csv.",
+                "message": "No eligible unmeasured candidates remain in the selected campaign data.",
             })
             return self.write_status(previous_status, **status)
 

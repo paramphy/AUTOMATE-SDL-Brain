@@ -67,6 +67,6 @@ Alternatively, set `plugin: my_lab_models.active_learning` and have that module 
 
 ## 4. Keep model-specific settings out of the scheduler
 
-Put parameters specific to your implementation under `model.options`. Do not add model-specific branches to the candidate CSV reader, rolling-batch scheduler, or dashboard API. If the acquisition algorithm changes, implement it in `build_acquisition` and give it a meaningful `acquisition_name`.
+Put parameters specific to your implementation under `model.options`. Do not add model-specific branches to the campaign data reader, rolling-batch scheduler, or dashboard API. If the acquisition algorithm changes, implement it in `build_acquisition` and give it a meaningful `acquisition_name`.
 
 The built-in `exact_gp` adapter is the reference implementation and preserves the current independent exact-GP + qNIPV behavior.

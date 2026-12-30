@@ -1,8 +1,6 @@
 from __future__ import annotations
 
-import io
 import os
-import shutil
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -16,6 +14,7 @@ from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from .campaign import load_campaign_data
 from .paths import resolve_workspace_paths
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -26,12 +25,8 @@ FRONTEND_DIST = ROOT / "frontend" / "dist"
 app = FastAPI(
     title="Standalone Active Learning API",
     version="1.0.0",
-    description="Local dashboard API for the CSV-driven Ax/BoTorch active-learning worker.",
+    description="Local dashboard API for campaign-directory-driven Ax/BoTorch active learning.",
 )
-
-
-def utc_stamp() -> str:
-    return datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
 
 
 def load_config() -> dict[str, Any]:
@@ -48,12 +43,12 @@ def load_config() -> dict[str, Any]:
             local = yaml.safe_load(LOCAL_CONFIG_FILE.read_text(encoding="utf-8")) or {}
         except (OSError, UnicodeError, yaml.YAMLError) as error:
             raise HTTPException(status_code=500, detail=f"Could not read config.local.yaml: {error}") from error
-        if isinstance(local, dict) and local.get("candidate_csv_path"):
-            payload["candidate_csv_path"] = str(local["candidate_csv_path"])
+        if isinstance(local, dict) and local.get("campaign_path"):
+            payload["campaign_path"] = str(local["campaign_path"])
     return payload
 
 
-def workspace_paths(config: dict[str, Any]) -> dict[str, Path]:
+def workspace_paths(config: dict[str, Any]) -> dict[str, Path | None]:
     return resolve_workspace_paths(ROOT, config)
 
 
@@ -121,7 +116,7 @@ def candidate_states(frame: pd.DataFrame, config: dict[str, Any]) -> pd.Series:
     status_column = str(config.get("experiment_status_column", "experiment_status"))
     if frame.empty:
         return pd.Series(dtype="string")
-    all_outcomes_present = frame[outcomes].notna().all(axis=1)
+    all_outcomes_present = frame.reindex(columns=outcomes).notna().all(axis=1)
     if status_column not in frame.columns:
         return pd.Series(np.where(all_outcomes_present, "COMPLETED", "NOT_STARTED"), index=frame.index, dtype="string")
 
@@ -161,63 +156,15 @@ def candidate_summary(frame: pd.DataFrame, config: dict[str, Any]) -> dict[str, 
     }
 
 
-def validate_candidate_csv(data: bytes, config: dict[str, Any]) -> pd.DataFrame:
-    id_column = str(config.get("candidate_id_column", "candidate_id"))
-    status_column = str(config.get("experiment_status_column", "experiment_status"))
-    parameters = list(config.get("parameter_columns") or [])
-    outcomes = list(config.get("outcome_columns") or [])
-    if not parameters or not outcomes:
-        raise ValueError("config.yaml must define at least one parameter and one outcome column.")
-    try:
-        frame = pd.read_csv(io.BytesIO(data), dtype={id_column: "string"})
-    except Exception as error:
-        raise ValueError(f"Could not read the CSV: {error}") from error
-
-    required = [id_column, *parameters, *outcomes]
-    missing = [column for column in required if column not in frame.columns]
-    if missing:
-        raise ValueError("Missing required columns: " + ", ".join(missing))
-    if frame.empty:
-        raise ValueError("The CSV contains no candidate rows.")
-
-    ids = frame[id_column]
-    if ids.isna().any() or ids.astype(str).str.strip().eq("").any():
-        raise ValueError(f"Every row needs a non-empty {id_column}.")
-    frame[id_column] = ids.astype(str).str.strip()
-    duplicated = frame[id_column].duplicated(keep=False)
-    if duplicated.any():
-        examples = frame.loc[duplicated, id_column].head(6).tolist()
-        raise ValueError(f"Candidate IDs must be unique. Duplicates include: {examples}")
-
-    for column in parameters:
-        converted = pd.to_numeric(frame[column], errors="coerce")
-        if converted.isna().any() or not np.isfinite(converted.to_numpy(dtype=float)).all():
-            raise ValueError(f"Parameter column '{column}' must contain only finite numeric values.")
-        frame[column] = converted
-
-    for column in outcomes:
-        original_nonempty = frame[column].notna()
-        converted = pd.to_numeric(frame[column], errors="coerce")
-        invalid = original_nonempty & converted.isna()
-        if invalid.any() or np.isinf(converted.dropna().to_numpy(dtype=float)).any():
-            raise ValueError(f"Outcome column '{column}' contains a non-numeric or infinite value.")
-        frame[column] = converted
-
-    if status_column in frame.columns:
-        allowed = {"NOT_STARTED", "RUNNING", "COMPLETED", "FAILED", "SKIPPED", "PENDING", "QUEUED", "PLANNED"}
-        frame[status_column] = frame[status_column].fillna("NOT_STARTED").astype(str).str.strip().str.upper()
-        invalid_states = sorted(set(frame[status_column]) - allowed)
-        if invalid_states:
-            raise ValueError(f"Unrecognized experiment_status values: {', '.join(invalid_states)}")
-    return frame
-
-
-def start_worker(paths: dict[str, Path]) -> tuple[str, int | None]:
+def start_worker(paths: dict[str, Path | None]) -> tuple[str, int | None]:
     if worker_is_alive(paths):
         send_control(paths, "RESUME")
         return "Worker already exists; resume command sent.", None
-    if not paths["candidate"].is_file():
-        raise HTTPException(status_code=400, detail="No candidate CSV is configured or the selected file is unavailable. Set its path in the Candidate Pool page first.")
+    if paths.get("campaign") is None or not paths["candidate"].is_file() or not paths["index"].is_file():
+        raise HTTPException(
+            status_code=400,
+            detail="Select a valid campaign directory containing experiment_index.yaml and experimental_data.csv first.",
+        )
 
     paths["workspace"].mkdir(parents=True, exist_ok=True)
     paths["worker_log"].parent.mkdir(parents=True, exist_ok=True)
@@ -255,15 +202,77 @@ def read_log(path: Path, limit: int = 120) -> list[str]:
     return lines[-limit:]
 
 
-def make_dashboard_payload(config: dict[str, Any], paths: dict[str, Path]) -> dict[str, Any]:
-    candidates = csv_frame(paths["candidate"])
+def selected_campaign_data(
+    config: dict[str, Any],
+    paths: dict[str, Path | None],
+) -> tuple[pd.DataFrame, dict[str, Any], list[str]]:
+    campaign_path = paths.get("campaign")
+    if not config.get("campaign_path") or campaign_path is None:
+        return pd.DataFrame(), {}, []
+    return load_campaign_data(campaign_path, config)
+
+
+def pick_campaign_directory(initial_dir: str = "") -> str:
+    """Open the native folder picker on the machine hosting this local API."""
+    try:
+        import tkinter as tk
+        from tkinter import filedialog
+    except ImportError as error:
+        raise HTTPException(
+            status_code=503,
+            detail="The native folder picker is unavailable. Enter the campaign directory path manually.",
+        ) from error
+
+    root = None
+    try:
+        root = tk.Tk()
+        root.withdraw()
+        try:
+            root.attributes("-topmost", True)
+            root.update_idletasks()
+        except tk.TclError:
+            pass
+        options: dict[str, Any] = {
+            "title": "Select campaign data directory",
+            "mustexist": True,
+        }
+        if initial_dir and Path(initial_dir).expanduser().is_dir():
+            options["initialdir"] = str(Path(initial_dir).expanduser())
+        selected = filedialog.askdirectory(parent=root, **options)
+        return str(selected or "")
+    except Exception as error:
+        raise HTTPException(
+            status_code=503,
+            detail=f"Could not open the native folder picker: {error}. Enter the campaign directory path manually.",
+        ) from error
+    finally:
+        if root is not None:
+            try:
+                root.destroy()
+            except Exception:
+                pass
+
+
+def make_dashboard_payload(config: dict[str, Any], paths: dict[str, Path | None]) -> dict[str, Any]:
+    campaign_error = ""
+    campaign_index: dict[str, Any] = {}
+    parameter_columns: list[str] = []
+    try:
+        candidates, campaign_index, parameter_columns = selected_campaign_data(config, paths)
+    except (OSError, ValueError) as error:
+        candidates = pd.DataFrame()
+        campaign_error = str(error)
+
+    dashboard_config = dict(config)
+    if parameter_columns:
+        dashboard_config["parameter_columns"] = parameter_columns
     recommendations = csv_frame(paths["recommendations"])
     status = read_yaml(paths["status"])
-    counts = candidate_summary(candidates, config)
+    counts = candidate_summary(candidates, dashboard_config)
     config_view = {
-        "candidate_id_column": str(config.get("candidate_id_column", "candidate_id")),
+        "candidate_id_column": str(config.get("candidate_id_column", "candidate_index")),
         "experiment_status_column": str(config.get("experiment_status_column", "experiment_status")),
-        "parameter_columns": list(config.get("parameter_columns") or []),
+        "parameter_columns": list(dashboard_config.get("parameter_columns") or []),
         "outcome_columns": list(config.get("outcome_columns") or []),
         "batch_size": int(config.get("batch_size", 5)),
         "minimum_observations_per_metric": int(config.get("minimum_observations_per_metric", 8)),
@@ -275,8 +284,23 @@ def make_dashboard_payload(config: dict[str, Any], paths: dict[str, Path]) -> di
     return {
         "config": config_view,
         "workspace": str(paths["workspace"]),
-        "candidate_csv_path": str(config.get("candidate_csv_path") or ""),
-        "candidate_exists": paths["candidate"].is_file(),
+        "campaign_path": str(config.get("campaign_path") or ""),
+        "campaign_valid": bool(
+            config.get("campaign_path")
+            and not campaign_error
+            and paths["candidate"].is_file()
+            and paths["index"].is_file()
+        ),
+        "campaign_error": campaign_error,
+        "experimental_data_path": str(paths["candidate"]),
+        "experiment_index_path": str(paths["index"]),
+        "campaign": {
+            "campaign_id": campaign_index.get("campaign_id"),
+            "source_campaign_id": campaign_index.get("source_campaign_id"),
+            "total_candidates": campaign_index.get("total_candidates", 0),
+            "selected_indices": campaign_index.get("selected_indices", []),
+            "converged": bool(campaign_index.get("converged", False)),
+        },
         "recommendations_exists": paths["recommendations"].is_file(),
         "counts": counts,
         "status": status,
@@ -303,41 +327,51 @@ def dashboard() -> dict[str, Any]:
     return make_dashboard_payload(config, paths)
 
 
-@app.post("/api/source")
-async def set_candidate_source(request: Request) -> dict[str, Any]:
-    """Select a CSV by local path; the source file is not copied or modified."""
+@app.get("/api/campaign/browse")
+async def browse_campaign_directory(initial_dir: str = Query("")) -> dict[str, Any]:
     config = load_config()
     if worker_is_alive(workspace_paths(config)):
-        raise HTTPException(status_code=409, detail="Stop the worker before changing the candidate CSV.")
+        raise HTTPException(status_code=409, detail="Stop the worker before changing the campaign directory.")
+    selected = pick_campaign_directory(initial_dir)
+    return {"path": selected, "cancelled": not bool(selected)}
+
+
+@app.post("/api/campaign")
+async def set_campaign_source(request: Request) -> dict[str, Any]:
+    """Select a campaign data directory without copying or modifying its files."""
+    config = load_config()
+    if worker_is_alive(workspace_paths(config)):
+        raise HTTPException(status_code=409, detail="Stop the worker before changing the campaign directory.")
     try:
         payload = await request.json()
     except Exception as error:
-        raise HTTPException(status_code=400, detail="Expected a JSON object containing the CSV path.") from error
+        raise HTTPException(status_code=400, detail="Expected a JSON object containing the campaign directory path.") from error
     raw_path = str((payload or {}).get("path", "")).strip()
     if not raw_path:
-        raise HTTPException(status_code=400, detail="Enter the full path to a candidate CSV file.")
+        raise HTTPException(status_code=400, detail="Select or enter the full path to a campaign directory.")
 
-    candidate = Path(raw_path).expanduser()
-    if not candidate.is_absolute():
-        candidate = ROOT / candidate
-    candidate = candidate.resolve()
-    if candidate.suffix.lower() != ".csv":
-        raise HTTPException(status_code=400, detail="The selected file must have a .csv extension.")
-    if not candidate.is_file():
-        raise HTTPException(status_code=400, detail=f"CSV file not found: {candidate}")
+    campaign = Path(raw_path).expanduser()
+    if not campaign.is_absolute():
+        campaign = ROOT / campaign
+    campaign = campaign.resolve()
     try:
-        frame = validate_candidate_csv(candidate.read_bytes(), config)
+        frame, index, parameter_columns = load_campaign_data(campaign, config)
     except (OSError, ValueError) as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
 
-    atomic_write_yaml(LOCAL_CONFIG_FILE, {"candidate_csv_path": str(candidate)})
+    atomic_write_yaml(LOCAL_CONFIG_FILE, {"campaign_path": str(campaign)})
     updated_config = load_config()
     updated_paths = workspace_paths(updated_config)
     return {
-        "message": f"Using {candidate.name} ({len(frame)} candidate rows).",
-        "candidate_csv_path": str(candidate),
+        "message": (
+            f"Using campaign {index.get('campaign_id') or campaign.name} "
+            f"({len(frame)} candidate experiments)."
+        ),
+        "campaign_path": str(campaign),
         "workspace": str(updated_paths["workspace"]),
-        "counts": candidate_summary(frame, updated_config),
+        "campaign_id": index.get("campaign_id"),
+        "total_candidates": int(index["total_candidates"]),
+        "parameter_columns": parameter_columns,
     }
 
 
@@ -349,7 +383,16 @@ def get_candidates(
 ) -> dict[str, Any]:
     config = load_config()
     paths = workspace_paths(config)
-    frame = csv_frame(paths["candidate"])
+    if not config.get("campaign_path"):
+        frame = pd.DataFrame()
+    else:
+        try:
+            frame, _index, parameter_columns = selected_campaign_data(config, paths)
+        except (OSError, ValueError) as error:
+            raise HTTPException(status_code=400, detail=str(error)) from error
+        config = dict(config)
+        if parameter_columns:
+            config["parameter_columns"] = parameter_columns
     if frame.empty:
         return {"rows": [], "offset": offset, "limit": limit, "total": 0}
     frame = frame.copy()
@@ -368,34 +411,6 @@ def get_recommendations(offset: int = Query(0, ge=0), limit: int = Query(25, ge=
     frame = csv_frame(paths["recommendations"])
     ordered = frame.iloc[::-1].reset_index(drop=True)
     return {"rows": json_records(ordered.iloc[offset : offset + limit]), "offset": offset, "limit": limit, "total": int(len(ordered))}
-
-
-@app.post("/api/candidates/import")
-async def import_candidates(request: Request) -> dict[str, Any]:
-    config = load_config()
-    paths = workspace_paths(config)
-    raw = await request.body()
-    if not raw:
-        raise HTTPException(status_code=400, detail="The uploaded CSV is empty.")
-    try:
-        frame = validate_candidate_csv(raw, config)
-    except ValueError as error:
-        raise HTTPException(status_code=400, detail=str(error)) from error
-
-    paths["workspace"].mkdir(parents=True, exist_ok=True)
-    backup: Path | None = None
-    if paths["candidate"].exists():
-        backup = paths["candidate"].with_name(f"candidate_pool_backup_{utc_stamp()}.csv")
-        shutil.copy2(paths["candidate"], backup)
-    temporary = paths["candidate"].with_name(paths["candidate"].name + ".tmp")
-    frame.to_csv(temporary, index=False)
-    os.replace(temporary, paths["candidate"])
-    return {
-        "message": f"Imported {len(frame)} candidate rows.",
-        "rows": int(len(frame)),
-        "backup": str(backup) if backup else None,
-        "counts": candidate_summary(frame, config),
-    }
 
 
 @app.post("/api/worker/{command}")

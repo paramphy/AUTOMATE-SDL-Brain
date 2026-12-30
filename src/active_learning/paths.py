@@ -5,9 +5,11 @@ import re
 from pathlib import Path
 from typing import Any
 
+from .campaign import DATA_FILENAME, INDEX_FILENAME
 
-def resolve_workspace_paths(project_root: Path, config: dict[str, Any]) -> dict[str, Path]:
-    """Resolve the candidate CSV and experiment-specific output workspace."""
+
+def resolve_workspace_paths(project_root: Path, config: dict[str, Any]) -> dict[str, Path | None]:
+    """Resolve a read-only campaign source and a separate Brain output workspace."""
     root = project_root.resolve()
     configured_workspace = Path(str(config.get("workspace", "data"))).expanduser()
     base_workspace = (
@@ -16,23 +18,30 @@ def resolve_workspace_paths(project_root: Path, config: dict[str, Any]) -> dict[
         else (root / configured_workspace).resolve()
     )
 
-    selected = str(config.get("candidate_csv_path") or "").strip()
+    selected = str(config.get("campaign_path") or "").strip()
     if selected:
-        candidate = Path(selected).expanduser()
-        if not candidate.is_absolute():
-            candidate = root / candidate
-        candidate = candidate.resolve()
-        slug = re.sub(r"[^A-Za-z0-9._-]+", "-", candidate.stem).strip("-._")[:40] or "experiment"
-        suffix = hashlib.sha1(str(candidate).casefold().encode("utf-8")).hexdigest()[:8]
+        campaign = Path(selected).expanduser()
+        if not campaign.is_absolute():
+            campaign = root / campaign
+        campaign = campaign.resolve()
+        slug = re.sub(r"[^A-Za-z0-9._-]+", "-", campaign.name).strip("-._")[:40] or "campaign"
+        suffix = hashlib.sha1(str(campaign).casefold().encode("utf-8")).hexdigest()[:8]
         workspace = (base_workspace / "runs" / f"{slug}-{suffix}").resolve()
+        candidate = campaign / DATA_FILENAME
+        index = campaign / INDEX_FILENAME
     else:
-        candidate = (base_workspace / "candidate_pool.csv").resolve()
+        campaign = None
         workspace = base_workspace
+        candidate = base_workspace / DATA_FILENAME
+        index = base_workspace / INDEX_FILENAME
 
+    # All Brain-owned state stays outside the selected campaign directory.
     workspace.mkdir(parents=True, exist_ok=True)
     return {
+        "campaign": campaign,
         "workspace": workspace,
         "candidate": candidate,
+        "index": index,
         "recommendations": workspace / "recommendations.csv",
         "status": workspace / "status.yaml",
         "control": workspace / "control.yaml",

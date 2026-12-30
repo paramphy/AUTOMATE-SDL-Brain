@@ -30,7 +30,8 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
 
 export const api = {
   dashboard: () => request<DashboardPayload>('/api/dashboard'),
-  setCandidatePath: (path: string) => request<{ message: string; candidate_csv_path: string; workspace: string }>('/api/source', {
+  browseCampaignFolder: (initialDir = '') => request<{ path: string; cancelled: boolean }>(`/api/campaign/browse?initial_dir=${encodeURIComponent(initialDir)}`),
+  setCampaignPath: (path: string) => request<{ message: string; campaign_path: string; workspace: string; campaign_id?: string; total_candidates: number; parameter_columns: string[] }>('/api/campaign', {
     method: 'POST',
     body: JSON.stringify({ path }),
     headers: { 'Content-Type': 'application/json' },
