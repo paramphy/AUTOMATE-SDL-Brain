@@ -74,6 +74,8 @@ if (Test-Path $CaddyExe) {
 }
 
 New-Item -ItemType Directory -Path $InstallDirectory -Force | Out-Null
+# Remove the old temporary filename from earlier installer versions.
+Remove-Item -Path (Join-Path $InstallDirectory 'caddy.exe.new') -Force -ErrorAction SilentlyContinue
 $TemporaryDirectory = Join-Path ([System.IO.Path]::GetTempPath()) ("caddy-" + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $TemporaryDirectory -Force | Out-Null
 
@@ -108,7 +110,7 @@ try {
         throw 'The verified Caddy archive did not contain caddy.exe at its root.'
     }
 
-    $StagedExe = Join-Path $InstallDirectory 'caddy.exe.new'
+    $StagedExe = Join-Path $InstallDirectory 'caddy.new.exe'
     Copy-Item -Path $ExtractedExe -Destination $StagedExe -Force
 
     # Verify the executable version before replacing any existing copy.
