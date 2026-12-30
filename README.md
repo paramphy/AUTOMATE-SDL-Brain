@@ -23,6 +23,14 @@ Install Python 3.12 and Node.js 20 or newer (Node.js LTS is recommended). Open P
 
 The setup script creates `.venv`, installs CPU PyTorch and the Python requirements, installs the React dependencies, and builds the frontend.
 
+Install Caddy for the single-URL development launcher:
+
+```powershell
+choco install caddy
+```
+
+Alternatively, use `scoop install caddy`. Caddy must be available on `PATH`.
+
 ### Linux / macOS
 
 Install Python 3.12, Node.js 20 or newer, and npm, then run:
@@ -30,6 +38,8 @@ Install Python 3.12, Node.js 20 or newer, and npm, then run:
 ```bash
 ./setup_unix.sh
 ```
+
+Install Caddy as well. On macOS, Homebrew provides `brew install caddy`. On Linux, use the package instructions for your distribution in the [official Caddy installation guide](https://caddyserver.com/docs/install).
 
 CUDA is not required. The worker uses CPU PyTorch.
 
@@ -55,47 +65,55 @@ http://127.0.0.1:8765
 
 The local FastAPI server serves the built React application. It starts the Ax/BoTorch worker as a separate process when you select **Start worker** in the dashboard. Closing the browser does not stop the worker. Use the dashboard's **Stop** control to request a clean stop.
 
-## 3. Development mode
+## 3. Development mode with one URL (Caddy)
 
-Use the separate scripts to run FastAPI and Vite. Open two terminals from the repository root.
+Caddy provides one browser origin for the separate Vite and FastAPI development servers:
+
+| URL path | Routed to |
+|---|---|
+| `/` and frontend paths | Vite / React on `127.0.0.1:5173` |
+| `/api` and `/api/*` | FastAPI on `127.0.0.1:8765` |
+
+The combined development URL is:
+
+```text
+http://127.0.0.1:8080
+```
+
+The Caddy listener is deliberately bound to loopback, so this development setup is not exposed to other machines on the network. Caddy also proxies Vite's hot-module-reload WebSocket, so normal frontend hot reload remains available.
 
 ### Windows PowerShell
 
-Terminal 1 — backend:
-
-```powershell
-.\start_backend.ps1
-```
-
-Terminal 2 — frontend:
-
-```powershell
-.\start_frontend.ps1
-```
-
-Or start both in separate PowerShell windows and open the frontend with one command:
+Run:
 
 ```powershell
 .\start_dev.ps1
 ```
 
+This opens three PowerShell windows (backend, frontend, and Caddy), waits for the combined URL, and opens it in your browser. Close the windows or press Ctrl+C in each one to stop the servers.
+
 ### Linux / macOS
 
-Terminal 1 — backend:
+Run:
+
+```bash
+./start_dev.sh
+```
+
+This starts all three processes, opens the browser when both the UI and API respond, and stops the processes together when you press Ctrl+C. Development logs are written under `data/logs/dev_*.log`.
+
+You can also run the three services separately when debugging:
 
 ```bash
 ./start_backend.sh
-```
-
-Terminal 2 — frontend:
-
-```bash
 ./start_frontend.sh
+./start_caddy.sh
 ```
 
-Open `http://127.0.0.1:5173`. Vite proxies `/api` requests to FastAPI on port 8765. Press Ctrl+C in each terminal to stop its server.
+Open `http://127.0.0.1:8080`. The direct service ports remain available for troubleshooting: Vite at `5173` and FastAPI at `8765`.
 
-The production launcher remains `start_dashboard.ps1` / `start_dashboard.sh`; it builds React and serves the built UI through FastAPI at `http://127.0.0.1:8765`.
+The production launcher remains `start_dashboard.ps1` / `start_dashboard.sh`; it builds React and serves the built UI through FastAPI at `http://127.0.0.1:8765`. Caddy is only needed for the unified development URL.
+
 ## 4. Configure the candidate CSV
 
 Edit `config.yaml` so its column names match your Sobol-generated candidate pool and measurement-export CSV.
@@ -149,7 +167,7 @@ Required columns:
 
 - One unique, stable candidate ID (`candidate_id` by default).
 - Every configured numeric input parameter.
-- Every configured numeric outcome column. Leave cells blank until a measurement exists.
+- Every configured numeric outcome column. Leave cells blank until measured.
 - An `experiment_status` column is recommended.
 
 Use these status values:
