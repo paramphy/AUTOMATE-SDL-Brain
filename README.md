@@ -93,7 +93,7 @@ outcome_columns:
 
 The parameter and outcome names above are examples. Replace them with the actual column names used in your study. All parameter columns must be numeric and populated for every candidate. Outcome columns can be blank until measured.
 
-The demo pool is included as `data/candidate_pool.csv`. You can enter its full path in the dashboard to try the system, or select your own Sobol-generated CSV.
+A three-row schema template is included at `data/candidate_pool_template.csv`. Fill it with your Sobol candidates and enough completed measurements, or select your own experiment CSV in the dashboard. The default model requires at least 8 completed observations per outcome.
 
 ## 5. Select the candidate CSV
 
@@ -171,13 +171,15 @@ Pause/stop are file-based commands. The worker reads `data/control.yaml` on each
 
 ```text
 data/
-├── candidate_pool.csv       # Your candidate design + results; worker reads only
-├── recommendations.csv      # Append-only recommendation history
-├── status.yaml              # Worker, model, counts, uncertainty and convergence status
-├── control.yaml             # START / PAUSE / RESUME / STOP commands
-└── logs/
-    ├── active_learning.log  # Ax/BoTorch worker log
-    └── dashboard_api.log    # Local FastAPI log
+├── candidate_pool_template.csv
+└── runs/
+    └── <experiment>-<path-hash>/
+        ├── recommendations.csv  # Append-only recommendation history
+        ├── status.yaml           # Worker, model, uncertainty and convergence status
+        ├── control.yaml          # START / PAUSE / RESUME / STOP commands
+        └── logs/
+            ├── active_learning.log
+            └── dashboard_api.log
 ```
 
 Each recommendation row includes candidate ID, iteration, batch order, parameter values, per-outcome qNIPV values, combined acquisition score, recommendation status, and timestamp.
