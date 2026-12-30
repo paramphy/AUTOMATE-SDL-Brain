@@ -15,6 +15,14 @@ outcome_columns:
   - bandgap_eV
   - sheet_resistance_ohm_sq
 
+# Outcome model adapter. The default reproduces the original exact-GP/qNIPV
+# behavior. See docs/ADDING_MODELS.md to register or load a custom adapter.
+model:
+  name: exact_gp
+  plugin: null
+  options:
+    max_fit_iterations: 100
+
 # Rolling-batch and model settings.
 minimum_observations_per_metric: 8
 batch_size: 5
