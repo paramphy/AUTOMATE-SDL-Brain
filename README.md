@@ -7,8 +7,8 @@ This is a separate application. It does not import from, write to, or communicat
 ## What is included
 
 - **Frontend:** React 18, TypeScript, Vite, Recharts, and Lucide icons.
-- **Dashboard API:** FastAPI, serving the built React application and exposing local endpoints for status, CSV import, worker controls, tables, downloads, and logs.
-- **Active-learning worker:** Existing Python Ax/BoTorch implementation, using independent exact Gaussian Processes and `qNegIntegratedPosteriorVariance` for global uncertainty reduction.
+- **Dashboard API:** FastAPI, serving the built React application and exposing local endpoints for status, CSV-path selection, worker controls, tables, downloads, and logs.
+- **Active-learning worker:** Python engine with a pluggable outcome-model interface. The default adapter uses independent exact Gaussian Processes and `qNegIntegratedPosteriorVariance` for global uncertainty reduction.
 - **Data exchange:** Human-readable `candidate_pool.csv`, append-only `recommendations.csv`, `status.yaml`, and `control.yaml`.
 
 ## 1. Installation
@@ -55,25 +55,47 @@ http://127.0.0.1:8765
 
 The local FastAPI server serves the built React application. It starts the Ax/BoTorch worker as a separate process when you select **Start worker** in the dashboard. Closing the browser does not stop the worker. Use the dashboard's **Stop** control to request a clean stop.
 
-## 3. Development mode (optional)
+## 3. Development mode
 
-Open two terminals from the project directory.
+Use the separate scripts to run FastAPI and Vite. Open two terminals from the repository root.
 
-Terminal 1 — start the local API:
+### Windows PowerShell
 
-```powershell
-.\.venv\Scripts\python.exe .\run_dashboard.py
-```
-
-Terminal 2 — start Vite:
+Terminal 1 — backend:
 
 ```powershell
-cd frontend
-npm run dev
+.\start_backend.ps1
 ```
 
-Open `http://127.0.0.1:5173`. Vite proxies `/api` requests to the FastAPI server on port 8765. After frontend changes, create the production build with `npm run build` inside `frontend/`.
+Terminal 2 — frontend:
 
+```powershell
+.\start_frontend.ps1
+```
+
+Or start both in separate PowerShell windows and open the frontend with one command:
+
+```powershell
+.\start_dev.ps1
+```
+
+### Linux / macOS
+
+Terminal 1 — backend:
+
+```bash
+./start_backend.sh
+```
+
+Terminal 2 — frontend:
+
+```bash
+./start_frontend.sh
+```
+
+Open `http://127.0.0.1:5173`. Vite proxies `/api` requests to FastAPI on port 8765. Press Ctrl+C in each terminal to stop its server.
+
+The production launcher remains `start_dashboard.ps1` / `start_dashboard.sh`; it builds React and serves the built UI through FastAPI at `http://127.0.0.1:8765`.
 ## 4. Configure the candidate CSV
 
 Edit `config.yaml` so its column names match your Sobol-generated candidate pool and measurement-export CSV.
@@ -92,6 +114,18 @@ outcome_columns:
 ```
 
 The parameter and outcome names above are examples. Replace them with the actual column names used in your study. All parameter columns must be numeric and populated for every candidate. Outcome columns can be blank until measured.
+
+Select the outcome model in the same file:
+
+```yaml
+model:
+  name: exact_gp
+  plugin: null
+  options:
+    max_fit_iterations: 100
+```
+
+The default `exact_gp` setting preserves the existing model and acquisition behavior. Model-specific settings belong under `model.options`. To add a model, implement the small adapter interface and register it or point `model.plugin` to a Python module/class. See [Adding model adapters](docs/ADDING_MODELS.md). No UI changes are required to switch models.
 
 A three-row schema template is included at `data/candidate_pool_template.csv`. Fill it with your Sobol candidates and enough completed measurements, or select your own experiment CSV in the dashboard. The default model requires at least 8 completed observations per outcome.
 
@@ -182,24 +216,27 @@ data/
             └── dashboard_api.log
 ```
 
-Each recommendation row includes candidate ID, iteration, batch order, parameter values, per-outcome qNIPV values, combined acquisition score, recommendation status, and timestamp.
+Each recommendation row includes candidate ID, iteration, batch order, parameter values, per-outcome acquisition scores, combined acquisition score, recommendation status, and timestamp. The default exact-GP adapter names its per-outcome scores with the `qNIPV_` prefix.
 
 ## 10. Model and stopping interpretation
 
-- Each outcome is modelled by an independent exact Gaussian Process.
+- The selected adapter fits one independent model per outcome. The default `exact_gp` adapter uses exact Gaussian Processes.
 - Inputs that are constant across the candidate pool are excluded from model dimensions and retained in each recommendation row.
 - Outcomes are standardized independently before fitting, so the global acquisition score does not directly mix incompatible physical units.
-- `qNegIntegratedPosteriorVariance` scores candidates by expected reduction of integrated posterior variance over the complete candidate pool.
+- The selected adapter supplies an acquisition function. The default `exact_gp` adapter uses `qNegIntegratedPosteriorVariance` to score expected reduction of integrated posterior variance over the complete candidate pool.
 - A batch is selected greedily. Each selected candidate is passed as `X_pending` when scoring the next candidate in that batch.
 - `status.yaml` records mean posterior standard deviation over the candidate pool for each outcome, relative to its initial fitted baseline.
 - `PLATEAU_CANDIDATE` is advisory. It does not automatically stop the worker. Review model uncertainty, measurement quality, and scientific coverage before ending a study.
 
-Exact GPs suit this first version and small-to-moderate measured datasets. Monitor model fitting and acquisition time as the number of measurements grows. This version does not automatically switch to sparse or variational GPs.
+The model adapter is deliberately separate from CSV handling, rolling-batch scheduling, and status writing. This lets a developer add a different probabilistic model or acquisition without changing the dashboard or orchestration loop. A custom adapter must provide predictive variance and an acquisition object that supports greedy batch conditioning through `set_X_pending`. The engine still standardizes each outcome before fitting.
 
 ## 11. Configuration options
 
 | Setting | Default | Purpose |
 |---|---:|---|
+| `model.name` | `exact_gp` | Registered outcome-model adapter to use. |
+| `model.plugin` | `null` | Optional Python module or `module:ClassName` used to load a custom adapter. |
+| `model.options.max_fit_iterations` | 100 | Maximum optimizer iterations for the default exact GP adapter. |
 | `minimum_observations_per_metric` | 8 | Minimum usable measurements for each outcome GP. |
 | `batch_size` | 5 | Candidates proposed per rolling batch. |
 | `poll_interval_seconds` | 10 | Time between candidate/control file checks. |
@@ -210,7 +247,11 @@ Exact GPs suit this first version and small-to-moderate measured datasets. Monit
 
 Each selected CSV gets its own output workspace under `data/runs/`, preventing results from different experiments from mixing.
 
-## 12. Run the tests
+## 12. Add or replace a model
+
+See [docs/ADDING_MODELS.md](docs/ADDING_MODELS.md) for the adapter contract, registration pattern, external plugin loading, and an example. Model selection is configured under `model:` in `config.yaml`; the UI remains unchanged.
+
+## 13. Run the tests
 
 For development checks, install the optional test dependencies and run the test suite:
 
