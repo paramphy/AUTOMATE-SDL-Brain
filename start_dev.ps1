@@ -3,6 +3,7 @@ $Root = $PSScriptRoot
 $BackendScript = Join-Path $Root 'start_backend.ps1'
 $FrontendScript = Join-Path $Root 'start_frontend.ps1'
 $CaddyScript = Join-Path $Root 'start_caddy.ps1'
+$CaddyInstaller = Join-Path $Root 'install_caddy.ps1'
 $Url = 'http://127.0.0.1:8080'
 
 if (-not (Test-Path (Join-Path $Root '.venv\Scripts\python.exe'))) {
@@ -11,8 +12,11 @@ if (-not (Test-Path (Join-Path $Root '.venv\Scripts\python.exe'))) {
 if (-not (Test-Path (Join-Path $Root 'frontend\node_modules'))) {
     throw 'Frontend dependencies are missing. Run .\setup_windows.ps1 first.'
 }
-if (-not (Get-Command caddy -ErrorAction SilentlyContinue)) {
-    throw 'Caddy was not found on PATH. Install Caddy first; see the Caddy installation section in README.md.'
+
+# Download and verify Caddy before opening the three service windows.
+& $CaddyInstaller
+if (-not (Test-Path (Join-Path $Root 'tools\caddy\caddy.exe'))) {
+    throw 'Caddy runtime is missing after installation.'
 }
 
 $Shell = if (Get-Command pwsh.exe -ErrorAction SilentlyContinue) { 'pwsh.exe' } else { 'powershell.exe' }
@@ -41,7 +45,7 @@ for ($Attempt = 0; $Attempt -lt 30; $Attempt++) {
 }
 Start-Process $Url
 if (-not $Ready) {
-    Write-Warning "The combined URL did not become ready. Check the backend, frontend, and Caddy windows."
+    Write-Warning 'The combined URL did not become ready. Check the backend, frontend, and Caddy windows.'
 }
 Write-Host 'Development servers launched in separate PowerShell windows.'
 Write-Host "Single URL: $Url"

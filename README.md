@@ -21,15 +21,9 @@ Install Python 3.12 and Node.js 20 or newer (Node.js LTS is recommended). Open P
 .\setup_windows.ps1
 ```
 
-The setup script creates `.venv`, installs CPU PyTorch and the Python requirements, installs the React dependencies, and builds the frontend.
+The setup script creates `.venv`, installs CPU PyTorch and the Python requirements, installs the React dependencies, builds the frontend, and downloads the official Caddy v2.11.9 Windows binary. The executable is stored locally at `tools/caddy/caddy.exe`; no Chocolatey, Scoop, administrator installation, or PATH configuration is required.
 
-Install Caddy for the single-URL development launcher:
-
-```powershell
-choco install caddy
-```
-
-Alternatively, use `scoop install caddy`. Caddy must be available on `PATH`.
+The Caddy archive is checksum-verified before extraction. Windows x64 and ARM64 are supported. The executable is ignored by Git to avoid putting a large platform-specific binary into the repository's history; each clone downloads its own local copy during setup (or on first Caddy launch). The Caddy Apache 2.0 license is included at `third_party_licenses/CADDY-LICENSE.txt`.
 
 ### Linux / macOS
 
@@ -90,7 +84,7 @@ Run:
 .\start_dev.ps1
 ```
 
-This opens three PowerShell windows (backend, frontend, and Caddy), waits for the combined URL, and opens it in your browser. Close the windows or press Ctrl+C in each one to stop the servers.
+This opens three PowerShell windows (backend, frontend, and Caddy), waits for the combined URL, and opens it in your browser. The Caddy executable is installed automatically during setup, or downloaded and verified on demand if it is missing. Close the windows or press Ctrl+C in each one to stop the servers.
 
 ### Linux / macOS
 
@@ -112,7 +106,7 @@ You can also run the three services separately when debugging:
 
 Open `http://127.0.0.1:8080`. The direct service ports remain available for troubleshooting: Vite at `5173` and FastAPI at `8765`.
 
-The production launcher remains `start_dashboard.ps1` / `start_dashboard.sh`; it builds React and serves the built UI through FastAPI at `http://127.0.0.1:8765`. Caddy is only needed for the unified development URL.
+The production launcher remains `start_dashboard.ps1` / `start_dashboard.sh`; it builds React and serves the built UI through FastAPI at `http://127.0.0.1:8765`. On Windows, the locally managed Caddy runtime is used only for the unified development URL. Linux/macOS users continue to provide Caddy through their system package manager.
 
 ## 4. Configure the candidate CSV
 
