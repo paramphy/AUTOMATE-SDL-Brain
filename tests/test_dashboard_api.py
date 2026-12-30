@@ -67,6 +67,7 @@ def test_dashboard_reports_candidate_counts(dashboard_client):
         "not_started": 1,
     }
     assert payload["config"]["batch_size"] == 3
+    assert payload["candidate_csv_path"] == ""
 
 
 def test_candidate_filter_returns_only_requested_state(dashboard_client):
@@ -130,9 +131,9 @@ def test_set_candidate_source_saves_local_path_without_copying_csv(dashboard_cli
     client, paths = dashboard_client
     source = tmp_path / "another_experiment.csv"
     source.write_text(
-        "candidate_id,temperature,composition,bandgap,resistance,experiment_status\\n"
-        "X-001,390,0.22,1.45,190,COMPLETED\\n"
-        "X-002,420,0.31,,,NOT_STARTED\\n",
+        "candidate_id,temperature,composition,bandgap,resistance,experiment_status\n"
+        "X-001,390,0.22,1.45,190,COMPLETED\n"
+        "X-002,420,0.31,,,NOT_STARTED\n",
         encoding="utf-8",
     )
     original = source.read_bytes()
@@ -156,7 +157,7 @@ def test_set_candidate_source_rejects_missing_file(dashboard_client, tmp_path: P
 def test_set_candidate_source_rejects_bad_schema(dashboard_client, tmp_path: Path):
     client, _paths = dashboard_client
     source = tmp_path / "bad.csv"
-    source.write_text("id,x,y\\n1,2,3\\n", encoding="utf-8")
+    source.write_text("id,x,y\n1,2,3\n", encoding="utf-8")
     response = client.post("/api/source", json={"path": str(source)})
     assert response.status_code == 400
     assert "missing required columns" in response.json()["detail"].lower()
@@ -166,8 +167,8 @@ def test_set_candidate_source_is_blocked_while_worker_runs(dashboard_client, mon
     client, _paths = dashboard_client
     source = tmp_path / "valid.csv"
     source.write_text(
-        "candidate_id,temperature,composition,bandgap,resistance,experiment_status\\n"
-        "X-001,390,0.22,1.45,190,COMPLETED\\n",
+        "candidate_id,temperature,composition,bandgap,resistance,experiment_status\n"
+        "X-001,390,0.22,1.45,190,COMPLETED\n",
         encoding="utf-8",
     )
     monkeypatch.setattr(dashboard_api, "worker_is_alive", lambda _paths: True)

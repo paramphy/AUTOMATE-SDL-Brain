@@ -25,6 +25,6 @@ cd "$ROOT/frontend"
 npm install
 npm run build
 
-printf '\nSetup complete. Edit config.yaml and add your candidate CSV (the demo is already included).\n'
+printf '\nSetup complete. Edit config.yaml to match your CSV columns.\n'
 printf 'Launch dashboard: %s/start_dashboard.sh\n' "$ROOT"
-printf 'Or run worker: %s/run.py\n' "$PYTHON"
+printf 'Enter the full candidate CSV path on the Candidate Pool or Overview page.\n'

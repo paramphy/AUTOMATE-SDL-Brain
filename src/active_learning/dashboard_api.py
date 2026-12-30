@@ -262,7 +262,6 @@ def make_dashboard_payload(config: dict[str, Any], paths: dict[str, Path]) -> di
     counts = candidate_summary(candidates, config)
     config_view = {
         "candidate_id_column": str(config.get("candidate_id_column", "candidate_id")),
-        "candidate_csv_path": str(config.get("candidate_csv_path") or ""),
         "experiment_status_column": str(config.get("experiment_status_column", "experiment_status")),
         "parameter_columns": list(config.get("parameter_columns") or []),
         "outcome_columns": list(config.get("outcome_columns") or []),
@@ -276,6 +275,7 @@ def make_dashboard_payload(config: dict[str, Any], paths: dict[str, Path]) -> di
     return {
         "config": config_view,
         "workspace": str(paths["workspace"]),
+        "candidate_csv_path": str(config.get("candidate_csv_path") or ""),
         "candidate_exists": paths["candidate"].is_file(),
         "recommendations_exists": paths["recommendations"].is_file(),
         "counts": counts,

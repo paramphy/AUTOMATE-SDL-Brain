@@ -132,7 +132,7 @@ When the status column is present, mark a measured experiment as `COMPLETED` eve
 
 **File ownership:** the worker reads the selected CSV only. It never changes candidate parameters or measurement cells. Update the same CSV in your preferred spreadsheet editor and save the complete candidate pool; the worker detects the new measured outcomes on its next polling cycle.
 
-## 6. Dashboard sections
+## 7. Dashboard sections
 
 - **Overview:** candidate counts, worker controls, global posterior uncertainty history, latest acquisition batch, parameter-space coverage, and outcome model state.
 - **Candidate pool:** set the local CSV path, download the selected CSV, filter by experiment status, and inspect candidate parameters/results.
@@ -142,7 +142,7 @@ When the status column is present, mark a measured experiment as `COMPLETED` eve
 
 The embedded plots are based on recorded information: the uncertainty curve comes from `status.yaml`, parameter-space points come from the candidate CSV, observed-value scatter plots use measured outcomes, and acquisition bars come from `recommendations.csv`. The dashboard does not fabricate GP prediction curves or confidence intervals; the current worker does not persist those predictions.
 
-## 7. Run the worker from the terminal (optional)
+## 8. Run the worker from the terminal (optional)
 
 The dashboard normally starts the worker for you. You can also run it directly:
 
@@ -167,7 +167,7 @@ Control commands can also be sent from a second terminal:
 
 Pause/stop are file-based commands. The worker reads `data/control.yaml` on each polling cycle. A stopped worker can be started again from the dashboard or terminal; the command is reset to `START` when a new process is launched.
 
-## 8. Output files
+## 9. Output files
 
 ```text
 data/
@@ -182,7 +182,7 @@ data/
 
 Each recommendation row includes candidate ID, iteration, batch order, parameter values, per-outcome qNIPV values, combined acquisition score, recommendation status, and timestamp.
 
-## 9. Model and stopping interpretation
+## 10. Model and stopping interpretation
 
 - Each outcome is modelled by an independent exact Gaussian Process.
 - Inputs that are constant across the candidate pool are excluded from model dimensions and retained in each recommendation row.
@@ -194,7 +194,7 @@ Each recommendation row includes candidate ID, iteration, batch order, parameter
 
 Exact GPs suit this first version and small-to-moderate measured datasets. Monitor model fitting and acquisition time as the number of measurements grows. This version does not automatically switch to sparse or variational GPs.
 
-## 10. Configuration options
+## 11. Configuration options
 
 | Setting | Default | Purpose |
 |---|---:|---|
@@ -208,7 +208,7 @@ Exact GPs suit this first version and small-to-moderate measured datasets. Monit
 
 Each selected CSV gets its own output workspace under `data/runs/`, preventing results from different experiments from mixing.
 
-## 11. Run the tests
+## 12. Run the tests
 
 For development checks, install the optional test dependencies and run the test suite:
 
