@@ -30,6 +30,11 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
 
 export const api = {
   dashboard: () => request<DashboardPayload>('/api/dashboard'),
+  setCandidatePath: (path: string) => request<{ message: string; candidate_csv_path: string; workspace: string }>('/api/source', {
+    method: 'POST',
+    body: JSON.stringify({ path }),
+    headers: { 'Content-Type': 'application/json' },
+  }),
   candidates: (offset = 0, limit = 25, state = 'ALL') =>
     request<PageResult<CandidateRow>>(`/api/candidates?offset=${offset}&limit=${limit}&state=${encodeURIComponent(state)}`),
   recommendations: (offset = 0, limit = 25) =>

@@ -48,6 +48,7 @@ def dashboard_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
     monkeypatch.setattr(dashboard_api, "load_config", lambda: config)
     monkeypatch.setattr(dashboard_api, "workspace_paths", lambda _config: paths)
+    monkeypatch.setattr(dashboard_api, "LOCAL_CONFIG_FILE", tmp_path / "config.local.yaml")
     return TestClient(dashboard_api.app), paths
 
 
@@ -122,3 +123,53 @@ def test_blank_status_is_inferred_and_filtered_consistently(dashboard_client):
     assert completed.json()["total"] == 2
     assert not_started.status_code == 200
     assert not_started.json()["total"] == 0
+
+
+
+def test_set_candidate_source_saves_local_path_without_copying_csv(dashboard_client, tmp_path: Path):
+    client, paths = dashboard_client
+    source = tmp_path / "another_experiment.csv"
+    source.write_text(
+        "candidate_id,temperature,composition,bandgap,resistance,experiment_status\\n"
+        "X-001,390,0.22,1.45,190,COMPLETED\\n"
+        "X-002,420,0.31,,,NOT_STARTED\\n",
+        encoding="utf-8",
+    )
+    original = source.read_bytes()
+
+    response = client.post("/api/source", json={"path": str(source)})
+
+    assert response.status_code == 200
+    assert response.json()["candidate_csv_path"] == str(source.resolve())
+    assert "candidate_csv_path" in (tmp_path / "config.local.yaml").read_text(encoding="utf-8")
+    assert source.read_bytes() == original
+    assert paths["candidate"].exists()
+
+
+def test_set_candidate_source_rejects_missing_file(dashboard_client, tmp_path: Path):
+    client, _paths = dashboard_client
+    response = client.post("/api/source", json={"path": str(tmp_path / "missing.csv")})
+    assert response.status_code == 400
+    assert "not found" in response.json()["detail"].lower()
+
+
+def test_set_candidate_source_rejects_bad_schema(dashboard_client, tmp_path: Path):
+    client, _paths = dashboard_client
+    source = tmp_path / "bad.csv"
+    source.write_text("id,x,y\\n1,2,3\\n", encoding="utf-8")
+    response = client.post("/api/source", json={"path": str(source)})
+    assert response.status_code == 400
+    assert "missing required columns" in response.json()["detail"].lower()
+
+
+def test_set_candidate_source_is_blocked_while_worker_runs(dashboard_client, monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+    client, _paths = dashboard_client
+    source = tmp_path / "valid.csv"
+    source.write_text(
+        "candidate_id,temperature,composition,bandgap,resistance,experiment_status\\n"
+        "X-001,390,0.22,1.45,190,COMPLETED\\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(dashboard_api, "worker_is_alive", lambda _paths: True)
+    response = client.post("/api/source", json={"path": str(source)})
+    assert response.status_code == 409

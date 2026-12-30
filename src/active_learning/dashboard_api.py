@@ -16,8 +16,11 @@ from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from .paths import resolve_workspace_paths
+
 ROOT = Path(__file__).resolve().parents[2]
 CONFIG_FILE = ROOT / "config.yaml"
+LOCAL_CONFIG_FILE = ROOT / "config.local.yaml"
 FRONTEND_DIST = ROOT / "frontend" / "dist"
 
 app = FastAPI(
@@ -40,23 +43,18 @@ def load_config() -> dict[str, Any]:
         raise HTTPException(status_code=500, detail=f"Could not read config.yaml: {error}") from error
     if not isinstance(payload, dict):
         raise HTTPException(status_code=500, detail="config.yaml must contain a YAML mapping.")
+    if LOCAL_CONFIG_FILE.is_file():
+        try:
+            local = yaml.safe_load(LOCAL_CONFIG_FILE.read_text(encoding="utf-8")) or {}
+        except (OSError, UnicodeError, yaml.YAMLError) as error:
+            raise HTTPException(status_code=500, detail=f"Could not read config.local.yaml: {error}") from error
+        if isinstance(local, dict) and local.get("candidate_csv_path"):
+            payload["candidate_csv_path"] = str(local["candidate_csv_path"])
     return payload
 
 
 def workspace_paths(config: dict[str, Any]) -> dict[str, Path]:
-    configured = Path(str(config.get("workspace", "data"))).expanduser()
-    workspace = configured.resolve() if configured.is_absolute() else (ROOT / configured).resolve()
-    return {
-        "workspace": workspace,
-        "candidate": workspace / "candidate_pool.csv",
-        "recommendations": workspace / "recommendations.csv",
-        "status": workspace / "status.yaml",
-        "control": workspace / "control.yaml",
-        "worker_pid": workspace / ".active_learning.pid",
-        "launcher_pid": workspace / ".dashboard_worker_launcher.pid",
-        "worker_log": workspace / "logs" / "active_learning.log",
-        "api_log": workspace / "logs" / "dashboard_api.log",
-    }
+    return resolve_workspace_paths(ROOT, config)
 
 
 def read_yaml(path: Path) -> dict[str, Any]:
@@ -219,7 +217,7 @@ def start_worker(paths: dict[str, Path]) -> tuple[str, int | None]:
         send_control(paths, "RESUME")
         return "Worker already exists; resume command sent.", None
     if not paths["candidate"].is_file():
-        raise HTTPException(status_code=400, detail="data/candidate_pool.csv is missing. Import a candidate CSV first.")
+        raise HTTPException(status_code=400, detail="No candidate CSV is configured or the selected file is unavailable. Set its path in the Candidate Pool page first.")
 
     paths["workspace"].mkdir(parents=True, exist_ok=True)
     paths["worker_log"].parent.mkdir(parents=True, exist_ok=True)
@@ -264,6 +262,7 @@ def make_dashboard_payload(config: dict[str, Any], paths: dict[str, Path]) -> di
     counts = candidate_summary(candidates, config)
     config_view = {
         "candidate_id_column": str(config.get("candidate_id_column", "candidate_id")),
+        "candidate_csv_path": str(config.get("candidate_csv_path") or ""),
         "experiment_status_column": str(config.get("experiment_status_column", "experiment_status")),
         "parameter_columns": list(config.get("parameter_columns") or []),
         "outcome_columns": list(config.get("outcome_columns") or []),
@@ -302,6 +301,44 @@ def dashboard() -> dict[str, Any]:
     config = load_config()
     paths = workspace_paths(config)
     return make_dashboard_payload(config, paths)
+
+
+@app.post("/api/source")
+async def set_candidate_source(request: Request) -> dict[str, Any]:
+    """Select a CSV by local path; the source file is not copied or modified."""
+    config = load_config()
+    if worker_is_alive(workspace_paths(config)):
+        raise HTTPException(status_code=409, detail="Stop the worker before changing the candidate CSV.")
+    try:
+        payload = await request.json()
+    except Exception as error:
+        raise HTTPException(status_code=400, detail="Expected a JSON object containing the CSV path.") from error
+    raw_path = str((payload or {}).get("path", "")).strip()
+    if not raw_path:
+        raise HTTPException(status_code=400, detail="Enter the full path to a candidate CSV file.")
+
+    candidate = Path(raw_path).expanduser()
+    if not candidate.is_absolute():
+        candidate = ROOT / candidate
+    candidate = candidate.resolve()
+    if candidate.suffix.lower() != ".csv":
+        raise HTTPException(status_code=400, detail="The selected file must have a .csv extension.")
+    if not candidate.is_file():
+        raise HTTPException(status_code=400, detail=f"CSV file not found: {candidate}")
+    try:
+        frame = validate_candidate_csv(candidate.read_bytes(), config)
+    except (OSError, ValueError) as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+
+    atomic_write_yaml(LOCAL_CONFIG_FILE, {"candidate_csv_path": str(candidate)})
+    updated_config = load_config()
+    updated_paths = workspace_paths(updated_config)
+    return {
+        "message": f"Using {candidate.name} ({len(frame)} candidate rows).",
+        "candidate_csv_path": str(candidate),
+        "workspace": str(updated_paths["workspace"]),
+        "counts": candidate_summary(frame, updated_config),
+    }
 
 
 @app.get("/api/candidates")

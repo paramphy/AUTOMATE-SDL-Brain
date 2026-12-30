@@ -19,6 +19,8 @@ from botorch.fit import fit_gpytorch_mll
 from botorch.models import SingleTaskGP
 from gpytorch.mlls import ExactMarginalLogLikelihood
 
+from .paths import resolve_workspace_paths
+
 LOGGER = logging.getLogger(__name__)
 
 COMPLETE_STATES = {"COMPLETED", "COMPLETE", "DONE", "FINISHED", "MEASURED"}
@@ -70,21 +72,15 @@ class ActiveLearningEngine:
     def __init__(self, config: dict[str, Any], project_root: Path):
         self.config = config
         self.project_root = project_root.resolve()
-        workspace = Path(str(config.get("workspace", "data"))).expanduser()
-        self.workspace = (
-            workspace.resolve()
-            if workspace.is_absolute()
-            else (self.project_root / workspace).resolve()
-        )
-        self.workspace.mkdir(parents=True, exist_ok=True)
-
-        self.candidate_file = self.workspace / "candidate_pool.csv"
-        self.recommendation_file = self.workspace / "recommendations.csv"
-        self.status_file = self.workspace / "status.yaml"
-        self.control_file = self.workspace / "control.yaml"
+        resolved_paths = resolve_workspace_paths(self.project_root, config)
+        self.workspace = resolved_paths["workspace"]
+        self.candidate_file = resolved_paths["candidate"]
+        self.recommendation_file = resolved_paths["recommendations"]
+        self.status_file = resolved_paths["status"]
+        self.control_file = resolved_paths["control"]
         self.log_dir = self.workspace / "logs"
-        self.log_file = self.log_dir / "active_learning.log"
-        self.pid_file = self.workspace / ".active_learning.pid"
+        self.log_file = resolved_paths["worker_log"]
+        self.pid_file = resolved_paths["worker_pid"]
 
         self.id_column = str(config.get("candidate_id_column", "candidate_id"))
         self.status_column = str(config.get("experiment_status_column", "experiment_status"))
@@ -124,7 +120,7 @@ class ActiveLearningEngine:
         if not self.candidate_file.is_file():
             raise FileNotFoundError(
                 f"Candidate file not found: {self.candidate_file}. "
-                "Copy your Sobol-generated CSV to the workspace directory."
+                "Select the CSV in the dashboard or set candidate_csv_path in config.local.yaml."
             )
 
         frame = pd.read_csv(self.candidate_file, dtype={self.id_column: "string"})
