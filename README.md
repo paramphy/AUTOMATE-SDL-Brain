@@ -81,7 +81,7 @@ The production dashboard opens at `http://127.0.0.1:8765`. FastAPI serves the bu
 To stop the Windows dashboard service, run this from the repository directory:
 
 ```powershell
-.\\stop_dashboard.ps1
+.\stop_dashboard.ps1
 ```
 
 The script stops only the FastAPI process running this repository's `run_dashboard.py`. It does not stop the separate active-learning worker; stop the worker from the dashboard before stopping the dashboard service.
