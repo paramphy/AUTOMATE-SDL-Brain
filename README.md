@@ -78,6 +78,14 @@ CUDA is not required. The worker uses CPU PyTorch.
 
 The production dashboard opens at `http://127.0.0.1:8765`. FastAPI serves the built React application and local API. Select the campaign data directory using **Browse** (or enter its full path), then choose **Use campaign**. The native folder dialog runs on the same machine as the local API. If it is unavailable, enter the path manually.
 
+To stop the Windows dashboard service, run this from the repository directory:
+
+```powershell
+.\\stop_dashboard.ps1
+```
+
+The script stops only the FastAPI process running this repository's `run_dashboard.py`. It does not stop the separate active-learning worker; stop the worker from the dashboard before stopping the dashboard service.
+
 The worker is a separate process. Start, pause, resume, or stop it from the dashboard. Closing the browser does not stop a running worker.
 
 ## Development mode with one URL
