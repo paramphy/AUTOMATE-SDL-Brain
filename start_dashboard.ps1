@@ -2,6 +2,8 @@ $ErrorActionPreference = 'Stop'
 $Root = $PSScriptRoot
 $Python = Join-Path $Root '.venv\Scripts\python.exe'
 $Frontend = Join-Path $Root 'frontend'
+$Data = Join-Path $Root 'data'
+$PidFile = Join-Path $Data '.dashboard_api.pid'
 $Url = 'http://127.0.0.1:8765'
 
 if (-not (Test-Path $Python)) { throw 'Virtual environment not found. Run .\setup_windows.ps1 first.' }
@@ -20,8 +22,10 @@ try {
 }
 catch {
     Write-Host 'Starting local FastAPI dashboard server...'
-    Start-Process -FilePath $Python -ArgumentList @((Join-Path $Root 'run_dashboard.py')) -WorkingDirectory $Root -WindowStyle Hidden
-    Start-Sleep -Seconds 2
+    New-Item -ItemType Directory -Path $Data -Force | Out-Null
+    $ApiProcess = Start-Process -FilePath $Python -ArgumentList @((Join-Path $Root 'run_dashboard.py')) -WorkingDirectory $Root -WindowStyle Hidden -PassThru
+    Set-Content -Path $PidFile -Value $ApiProcess.Id -Encoding ascii
+    Write-Host "Dashboard service process: $($ApiProcess.Id)"
 }
 
 Start-Process $Url
