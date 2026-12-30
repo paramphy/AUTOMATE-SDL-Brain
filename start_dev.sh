@@ -6,6 +6,8 @@ PYTHON="$ROOT/.venv/bin/python"
 FRONTEND="$ROOT/frontend"
 LOG_DIR="$ROOT/data/logs"
 URL="http://127.0.0.1:8080"
+BACKEND_URL="http://127.0.0.1:8765/api/health"
+FRONTEND_URL="http://127.0.0.1:5173/"
 PIDS=()
 
 for tool in caddy npm curl; do
@@ -47,8 +49,20 @@ PIDS+=("$!")
 
 READY=0
 for attempt in $(seq 1 30); do
-  if curl --silent --fail "$URL/" >/dev/null 2>&1 &&
+  BACKEND_READY=0
+  FRONTEND_READY=0
+  CADDY_READY=0
+
+  if curl --silent --fail "$BACKEND_URL" >/dev/null 2>&1; then
+    BACKEND_READY=1
+  fi
+  if curl --silent --fail "$FRONTEND_URL" >/dev/null 2>&1; then
+    FRONTEND_READY=1
+  fi
+  if [[ "$BACKEND_READY" -eq 1 && "$FRONTEND_READY" -eq 1 ]] &&
+     curl --silent --fail "$URL/" >/dev/null 2>&1 &&
      curl --silent --fail "$URL/api/health" >/dev/null 2>&1; then
+    CADDY_READY=1
     READY=1
     break
   fi
@@ -67,7 +81,10 @@ for attempt in $(seq 1 30); do
 done
 
 if [[ "$READY" -ne 1 ]]; then
-  echo "The app did not become ready at $URL. Recent logs:" >&2
+  echo "Development servers did not become ready. Service checks:" >&2
+  echo "FastAPI: $BACKEND_READY ($BACKEND_URL)" >&2
+  echo "Vite:    $FRONTEND_READY ($FRONTEND_URL)" >&2
+  echo "Caddy:   $CADDY_READY ($URL)" >&2
   for log in dev_backend.log dev_frontend.log dev_caddy.log; do
     echo "--- $LOG_DIR/$log" >&2
     tail -n 30 "$LOG_DIR/$log" 2>/dev/null || true
@@ -76,8 +93,8 @@ if [[ "$READY" -ne 1 ]]; then
 fi
 
 printf 'Active Learning Workbench: %s\n' "$URL"
-printf 'FastAPI:  http://127.0.0.1:8765 (proxied under /api)\n'
-printf 'Vite:     http://127.0.0.1:5173 (proxied as the frontend)\n'
+printf 'FastAPI:  %s (proxied under /api)\n' "$BACKEND_URL"
+printf 'Vite:     %s (proxied as the frontend)\n' "$FRONTEND_URL"
 printf 'Press Ctrl+C to stop all three development servers.\n'
 
 if command -v xdg-open >/dev/null 2>&1; then

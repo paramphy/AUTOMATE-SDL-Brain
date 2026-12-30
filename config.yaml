@@ -1,35 +1,30 @@
-# Standalone active-learning configuration.
-# Edit the column names below to match your Sobol candidate CSV.
+# Campaign-driven active-learning configuration.
 workspace: data
 
-candidate_id_column: candidate_id
+# AUTOMATE-SDL campaign runs expose candidate_index in experimental_data.csv.
+candidate_id_column: candidate_index
 experiment_status_column: experiment_status
 
-# Numeric inputs defining the candidate design space.
-parameter_columns:
-  - temperature_C
-  - composition_fraction
+# Leave empty to infer numeric input parameters from experimental_data.csv.
+# Set an explicit list to restrict the model to selected campaign parameters.
+parameter_columns: []
 
-# Measured properties to model. Each outcome gets its own Gaussian Process.
+# Add the measured outcome columns used by the active-learning model.
+# Missing outcome columns are treated as blank in memory; Brain does not edit the campaign CSV.
 outcome_columns:
   - bandgap_eV
   - sheet_resistance_ohm_sq
 
-# Outcome model adapter. The default reproduces the original exact-GP/qNIPV
-# behavior. See docs/ADDING_MODELS.md to register or load a custom adapter.
 model:
   name: exact_gp
   plugin: null
   options:
     max_fit_iterations: 100
 
-# Rolling-batch and model settings.
 minimum_observations_per_metric: 8
 batch_size: 5
 poll_interval_seconds: 10
 score_chunk_size: 16
 random_seed: 20261230
-
-# A review flag only. A plateau does not stop the worker automatically.
 convergence_window: 4
 plateau_relative_change: 0.01

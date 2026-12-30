@@ -5,7 +5,6 @@ __pycache__/
 .data/
 frontend/node_modules/
 frontend/dist/
-data/candidate_pool.csv
 data/recommendations.csv
 data/status.yaml
 data/control.yaml
@@ -14,7 +13,7 @@ data/.dashboard_worker_launcher.pid
 data/.dashboard_api.pid
 data/logs/
 data/runs/
-data/candidate_pool_backup_*.csv
+data/*.tmp
 
 config.local.yaml
 

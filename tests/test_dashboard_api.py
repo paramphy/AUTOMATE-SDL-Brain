@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pandas as pd
 import pytest
+import yaml
 from fastapi.testclient import TestClient
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -13,51 +14,100 @@ sys.path.insert(0, str(ROOT / "src"))
 from active_learning import dashboard_api  # noqa: E402
 
 
+def create_campaign(folder: Path, *, mismatched_id: bool = False) -> Path:
+    folder.mkdir(parents=True, exist_ok=True)
+    candidates = [
+        {"index": 1, "experiment_id": "EXP-001", "experiment_name": "Experiment 001", "setup_path": "experiments/EXP-001/experiment_setup.yaml"},
+        {"index": 2, "experiment_id": "EXP-002", "experiment_name": "Experiment 002", "setup_path": "experiments/EXP-002/experiment_setup.yaml"},
+    ]
+    index = {
+        "schema_version": 1,
+        "campaign_id": "CAMPAIGN-RUN-001",
+        "source_campaign_id": "CAMPAIGN-001",
+        "batch_size": 10,
+        "total_candidates": 2,
+        "selected_indices": [1],
+        "converged": False,
+        "candidates": candidates,
+    }
+    (folder / "experiment_index.yaml").write_text(
+        yaml.safe_dump(index, sort_keys=False),
+        encoding="utf-8",
+    )
+    csv = pd.DataFrame(
+        [
+            {
+                "candidate_index": 1,
+                "experiment_id": "WRONG-ID" if mismatched_id else "EXP-001",
+                "experiment_name": "Experiment 001",
+                "data_path": "data/EXP-001",
+                "temperature": 390,
+                "composition": 0.22,
+                "bandgap": 1.45,
+                "resistance": 190,
+                "experiment_status": "COMPLETED",
+            },
+            {
+                "candidate_index": 2,
+                "experiment_id": "EXP-002",
+                "experiment_name": "Experiment 002",
+                "data_path": "data/EXP-002",
+                "temperature": 420,
+                "composition": 0.31,
+                "bandgap": None,
+                "resistance": None,
+                "experiment_status": "NOT_STARTED",
+            },
+        ]
+    )
+    csv.to_csv(folder / "experimental_data.csv", index=False)
+    return folder
+
+
 @pytest.fixture
 def dashboard_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     config = {
         "workspace": "data",
-        "candidate_id_column": "candidate_id",
+        "candidate_id_column": "candidate_index",
         "experiment_status_column": "experiment_status",
-        "parameter_columns": ["temperature", "composition"],
+        # The Brain auto-detects the campaign's numeric scientific inputs.
+        "parameter_columns": [],
         "outcome_columns": ["bandgap", "resistance"],
         "batch_size": 3,
         "minimum_observations_per_metric": 5,
         "poll_interval_seconds": 10,
     }
-    workspace = tmp_path / "data"
-    paths = {
-        "workspace": workspace,
-        "candidate": workspace / "candidate_pool.csv",
-        "recommendations": workspace / "recommendations.csv",
-        "status": workspace / "status.yaml",
-        "control": workspace / "control.yaml",
-        "worker_pid": workspace / ".active_learning.pid",
-        "launcher_pid": workspace / ".dashboard_worker_launcher.pid",
-        "worker_log": workspace / "logs" / "active_learning.log",
-        "api_log": workspace / "logs" / "dashboard_api.log",
-    }
-    workspace.mkdir(parents=True)
-    initial = pd.DataFrame(
-        [
-            {"candidate_id": "C-001", "temperature": 380, "composition": 0.2, "bandgap": 1.4, "resistance": 200, "experiment_status": "COMPLETED"},
-            {"candidate_id": "C-002", "temperature": 410, "composition": 0.3, "bandgap": None, "resistance": None, "experiment_status": "NOT_STARTED"},
-        ]
-    )
-    initial.to_csv(paths["candidate"], index=False)
+    campaign = create_campaign(tmp_path / "campaign-run")
+    config["campaign_path"] = str(campaign)
+    local_config = tmp_path / "config.local.yaml"
 
-    monkeypatch.setattr(dashboard_api, "load_config", lambda: config)
-    monkeypatch.setattr(dashboard_api, "workspace_paths", lambda _config: paths)
-    monkeypatch.setattr(dashboard_api, "LOCAL_CONFIG_FILE", tmp_path / "config.local.yaml")
-    return TestClient(dashboard_api.app), paths
+    monkeypatch.setattr(dashboard_api, "ROOT", tmp_path)
+    monkeypatch.setattr(dashboard_api, "LOCAL_CONFIG_FILE", local_config)
+
+    def load_test_config():
+        result = dict(config)
+        if local_config.is_file():
+            local = yaml.safe_load(local_config.read_text(encoding="utf-8")) or {}
+            if isinstance(local, dict) and local.get("campaign_path"):
+                result["campaign_path"] = str(local["campaign_path"])
+        return result
+
+    monkeypatch.setattr(dashboard_api, "load_config", load_test_config)
+    return TestClient(dashboard_api.app), campaign, local_config, config
 
 
-def test_dashboard_reports_candidate_counts(dashboard_client):
-    client, _paths = dashboard_client
+def test_dashboard_reports_campaign_counts_and_metadata(dashboard_client):
+    client, campaign, _local_config, _config = dashboard_client
     response = client.get("/api/dashboard")
 
     assert response.status_code == 200
     payload = response.json()
+    assert payload["campaign_valid"] is True
+    assert payload["campaign_path"] == str(campaign.resolve())
+    assert payload["campaign"]["campaign_id"] == "CAMPAIGN-RUN-001"
+    assert payload["campaign"]["source_campaign_id"] == "CAMPAIGN-001"
+    assert payload["campaign"]["total_candidates"] == 2
+    assert payload["campaign"]["selected_indices"] == [1]
     assert payload["counts"] == {
         "total": 2,
         "completed": 1,
@@ -67,110 +117,86 @@ def test_dashboard_reports_candidate_counts(dashboard_client):
         "not_started": 1,
     }
     assert payload["config"]["batch_size"] == 3
-    assert payload["candidate_csv_path"] == ""
+    assert payload["config"]["parameter_columns"] == ["temperature", "composition"]
+    assert payload["experimental_data_path"] == str(campaign / "experimental_data.csv")
+    assert payload["experiment_index_path"] == str(campaign / "experiment_index.yaml")
 
 
 def test_candidate_filter_returns_only_requested_state(dashboard_client):
-    client, _paths = dashboard_client
+    client, _campaign, _local_config, _config = dashboard_client
     response = client.get("/api/candidates?offset=0&limit=25&state=COMPLETED")
 
     assert response.status_code == 200
     assert response.json()["total"] == 1
-    assert response.json()["rows"][0]["candidate_id"] == "C-001"
+    assert response.json()["rows"][0]["candidate_index"] == "1"
 
 
-def test_import_backups_old_candidate_pool(dashboard_client):
-    client, paths = dashboard_client
-    csv_text = (
-        "candidate_id,temperature,composition,bandgap,resistance,experiment_status\n"
-        "C-003,420,0.35,,,NOT_STARTED\n"
-        "C-004,430,0.40,1.5,180,COMPLETED\n"
-    )
-    response = client.post("/api/candidates/import", content=csv_text.encode("utf-8"))
+def test_select_campaign_saves_path_without_copying_or_modifying_source(dashboard_client, tmp_path: Path):
+    client, _campaign, local_config, _config = dashboard_client
+    selected = create_campaign(tmp_path / "another-campaign")
+    data_file = selected / "experimental_data.csv"
+    index_file = selected / "experiment_index.yaml"
+    original_data = data_file.read_bytes()
+    original_index = index_file.read_bytes()
 
-    assert response.status_code == 200
-    assert response.json()["rows"] == 2
-    assert response.json()["backup"]
-    assert len(list(paths["workspace"].glob("candidate_pool_backup_*.csv"))) == 1
-    imported = pd.read_csv(paths["candidate"])
-    assert imported["candidate_id"].tolist() == ["C-003", "C-004"]
-
-
-def test_import_rejects_duplicate_ids_without_replacing_pool(dashboard_client):
-    client, paths = dashboard_client
-    previous = paths["candidate"].read_bytes()
-    csv_text = (
-        "candidate_id,temperature,composition,bandgap,resistance,experiment_status\n"
-        "C-001,420,0.35,,,NOT_STARTED\n"
-        "C-001,430,0.40,1.5,180,COMPLETED\n"
-    )
-    response = client.post("/api/candidates/import", content=csv_text.encode("utf-8"))
-
-    assert response.status_code == 400
-    assert "unique" in response.json()["detail"]
-    assert paths["candidate"].read_bytes() == previous
-
-
-def test_blank_status_is_inferred_and_filtered_consistently(dashboard_client):
-    client, paths = dashboard_client
-    frame = pd.read_csv(paths["candidate"])
-    frame.loc[1, ["bandgap", "resistance", "experiment_status"]] = [1.55, 175.0, ""]
-    frame.to_csv(paths["candidate"], index=False)
-
-    completed = client.get("/api/candidates?state=COMPLETED")
-    not_started = client.get("/api/candidates?state=NOT_STARTED")
-
-    assert completed.status_code == 200
-    assert completed.json()["total"] == 2
-    assert not_started.status_code == 200
-    assert not_started.json()["total"] == 0
-
-
-
-def test_set_candidate_source_saves_local_path_without_copying_csv(dashboard_client, tmp_path: Path):
-    client, paths = dashboard_client
-    source = tmp_path / "another_experiment.csv"
-    source.write_text(
-        "candidate_id,temperature,composition,bandgap,resistance,experiment_status\n"
-        "X-001,390,0.22,1.45,190,COMPLETED\n"
-        "X-002,420,0.31,,,NOT_STARTED\n",
-        encoding="utf-8",
-    )
-    original = source.read_bytes()
-
-    response = client.post("/api/source", json={"path": str(source)})
+    response = client.post("/api/campaign", json={"path": str(selected)})
 
     assert response.status_code == 200
-    assert response.json()["candidate_csv_path"] == str(source.resolve())
-    assert "candidate_csv_path" in (tmp_path / "config.local.yaml").read_text(encoding="utf-8")
-    assert source.read_bytes() == original
-    assert paths["candidate"].exists()
+    assert response.json()["campaign_path"] == str(selected.resolve())
+    assert response.json()["campaign_id"] == "CAMPAIGN-RUN-001"
+    assert response.json()["total_candidates"] == 2
+    saved = yaml.safe_load(local_config.read_text(encoding="utf-8"))
+    assert saved["campaign_path"] == str(selected.resolve())
+    assert data_file.read_bytes() == original_data
+    assert index_file.read_bytes() == original_index
+    assert Path(response.json()["workspace"]).is_relative_to((tmp_path / "data" / "runs").resolve())
+    assert selected not in Path(response.json()["workspace"]).parents
 
 
-def test_set_candidate_source_rejects_missing_file(dashboard_client, tmp_path: Path):
-    client, _paths = dashboard_client
-    response = client.post("/api/source", json={"path": str(tmp_path / "missing.csv")})
+def test_select_campaign_rejects_missing_directory(dashboard_client, tmp_path: Path):
+    client, _campaign, _local_config, _config = dashboard_client
+    response = client.post("/api/campaign", json={"path": str(tmp_path / "missing-campaign")})
+
     assert response.status_code == 400
     assert "not found" in response.json()["detail"].lower()
 
 
-def test_set_candidate_source_rejects_bad_schema(dashboard_client, tmp_path: Path):
-    client, _paths = dashboard_client
-    source = tmp_path / "bad.csv"
-    source.write_text("id,x,y\n1,2,3\n", encoding="utf-8")
-    response = client.post("/api/source", json={"path": str(source)})
+def test_select_campaign_rejects_mismatched_index_mapping(dashboard_client, tmp_path: Path):
+    client, _campaign, _local_config, _config = dashboard_client
+    invalid = create_campaign(tmp_path / "mismatched-campaign", mismatched_id=True)
+
+    response = client.post("/api/campaign", json={"path": str(invalid)})
+
     assert response.status_code == 400
-    assert "missing required columns" in response.json()["detail"].lower()
+    assert "does not match" in response.json()["detail"].lower()
 
 
-def test_set_candidate_source_is_blocked_while_worker_runs(dashboard_client, monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
-    client, _paths = dashboard_client
-    source = tmp_path / "valid.csv"
-    source.write_text(
-        "candidate_id,temperature,composition,bandgap,resistance,experiment_status\n"
-        "X-001,390,0.22,1.45,190,COMPLETED\n",
-        encoding="utf-8",
-    )
+def test_select_campaign_is_blocked_while_worker_runs(dashboard_client, monkeypatch: pytest.MonkeyPatch):
+    client, campaign, _local_config, _config = dashboard_client
     monkeypatch.setattr(dashboard_api, "worker_is_alive", lambda _paths: True)
-    response = client.post("/api/source", json={"path": str(source)})
+
+    response = client.post("/api/campaign", json={"path": str(campaign)})
+
     assert response.status_code == 409
+
+
+def test_browse_campaign_calls_native_directory_picker(dashboard_client, monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+    client, campaign, _local_config, _config = dashboard_client
+    selected = tmp_path / "picked-campaign"
+    selected.mkdir()
+    monkeypatch.setattr(dashboard_api, "pick_campaign_directory", lambda _initial: str(selected))
+
+    response = client.get("/api/campaign/browse", params={"initial_dir": str(campaign)})
+
+    assert response.status_code == 200
+    assert response.json() == {"path": str(selected), "cancelled": False}
+
+
+def test_browse_campaign_returns_cancelled_when_picker_is_closed(dashboard_client, monkeypatch: pytest.MonkeyPatch):
+    client, _campaign, _local_config, _config = dashboard_client
+    monkeypatch.setattr(dashboard_api, "pick_campaign_directory", lambda _initial: "")
+
+    response = client.get("/api/campaign/browse")
+
+    assert response.status_code == 200
+    assert response.json() == {"path": "", "cancelled": True}

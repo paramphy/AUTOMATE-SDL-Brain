@@ -71,11 +71,23 @@ export type RecommendationRow = Record<string, string | number | null | undefine
   combined_acquisition_score?: number
 }
 
+export type CampaignSummary = {
+  campaign_id?: string | null
+  source_campaign_id?: string | null
+  total_candidates: number
+  selected_indices: number[]
+  converged: boolean
+}
+
 export type DashboardPayload = {
   config: ActiveLearningConfig
   workspace: string
-  candidate_csv_path: string
-  candidate_exists: boolean
+  campaign_path: string
+  campaign_valid: boolean
+  campaign_error: string
+  experimental_data_path: string
+  experiment_index_path: string
+  campaign: CampaignSummary
   recommendations_exists: boolean
   counts: CandidateCounts
   status: WorkerStatus

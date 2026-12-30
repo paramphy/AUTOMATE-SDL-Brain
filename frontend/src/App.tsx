@@ -12,6 +12,7 @@ import {
   Clock3,
   Database,
   FlaskConical,
+  FolderOpen,
   Gauge,
   LayoutDashboard,
   LoaderCircle,
@@ -156,36 +157,49 @@ function Panel({ title, subtitle, action, children, className = '' }: { title: s
   )
 }
 
-function CandidateSourcePanel({ path, activePath, onPathChange, onApply, busy, workerAlive, workspace }: {
+function CampaignSourcePanel({ path, activePath, onPathChange, onBrowse, onApply, busy, browseBusy, workerAlive, workspace, experimentalDataPath, experimentIndexPath, campaign, campaignError }: {
   path: string
   activePath: string
   onPathChange: (value: string) => void
+  onBrowse: () => void
   onApply: () => void
   busy: boolean
+  browseBusy: boolean
   workerAlive: boolean
   workspace: string
+  experimentalDataPath: string
+  experimentIndexPath: string
+  campaign: DashboardPayload['campaign']
+  campaignError: string
 }) {
   return (
-    <Panel title="Candidate CSV source" subtitle="Enter the full local path to the CSV for this experiment." className="file-panel">
+    <Panel title="Campaign source" subtitle="Select the campaign data directory, not an individual CSV file." className="file-panel">
       <div style={{ display: 'flex', gap: 9, flexWrap: 'wrap', margin: '4px 0 10px' }}>
         <input
           value={path}
           onChange={(event) => onPathChange(event.target.value)}
-          placeholder="C:\\Data\\experiment\\candidate_pool.csv"
-          aria-label="Candidate CSV file path"
+          placeholder="C:\\SDL\\data\\<campaign-run>"
+          aria-label="Campaign directory path"
           spellCheck={false}
-          disabled={workerAlive || busy}
+          disabled={workerAlive || busy || browseBusy}
           style={{ flex: '1 1 420px', minWidth: 220, height: 37, border: '1px solid #dce3ec', borderRadius: 7, background: workerAlive ? '#f7f9fb' : '#fff', color: '#34445a', padding: '8px 11px', font: "11px 'DM Sans', sans-serif" }}
         />
-        <button className="action primary" onClick={onApply} disabled={workerAlive || busy || !path.trim()}>
-          {busy ? 'Checking CSV…' : 'Use this CSV'}
+        <button className="action" onClick={onBrowse} disabled={workerAlive || busy || browseBusy}>
+          <FolderOpen size={14} /> {browseBusy ? 'Opening…' : 'Browse'}
+        </button>
+        <button className="action primary" onClick={onApply} disabled={workerAlive || busy || browseBusy || !path.trim()}>
+          {busy ? 'Checking campaign…' : 'Use campaign'}
         </button>
       </div>
-      <div className="file-rule"><Database size={14} /> The worker reads this file directly and never modifies it. Stop the worker before switching files.</div>
+      <div className="file-rule"><Database size={14} /> Brain reads the campaign files and never modifies them. All Brain outputs are stored separately. Stop the worker before switching campaigns.</div>
       <div style={{ display: 'grid', gap: 4, marginTop: 10, color: '#8995a5', fontSize: 10, overflowWrap: 'anywhere' }}>
-        <span><b style={{ color: '#596a80' }}>Active file:</b> {activePath || 'No CSV selected'}</span>
-        <span><b style={{ color: '#596a80' }}>Output workspace:</b> {workspace}</span>
+        <span><b style={{ color: '#596a80' }}>Active campaign:</b> {activePath || 'No campaign selected'}</span>
+        <span><b style={{ color: '#596a80' }}>Experimental data:</b> {activePath ? experimentalDataPath : '—'}</span>
+        <span><b style={{ color: '#596a80' }}>Experiment index:</b> {activePath ? experimentIndexPath : '—'}</span>
+        <span><b style={{ color: '#596a80' }}>Campaign ID:</b> {campaign.campaign_id || '—'} <span>·</span> <b style={{ color: '#596a80' }}>Candidates:</b> {campaign.total_candidates || 0} <span>·</span> <b style={{ color: '#596a80' }}>Selected indices:</b> {campaign.selected_indices?.length || 0} <span>·</span> <b style={{ color: '#596a80' }}>Converged:</b> {campaign.converged ? 'Yes' : 'No'}</span>
+        <span><b style={{ color: '#596a80' }}>Brain output workspace:</b> {workspace}</span>
       </div>
+      {campaignError ? <div className="alert alert-error" style={{ marginTop: 9 }}><AlertCircle size={15} /><span>{campaignError}</span></div> : null}
     </Panel>
   )
 }
@@ -342,14 +356,14 @@ function App() {
   const [recommendationResult, setRecommendationResult] = useState<PageResult<RecommendationRow> | null>(null)
   const [metric, setMetric] = useState('')
   const [logs, setLogs] = useState<string[]>([])
-  const [candidatePath, setCandidatePath] = useState('')
+  const [campaignPath, setCampaignPath] = useState('')
 
   const refresh = useCallback(async (quiet = false) => {
     if (quiet) setRefreshing(true)
     try {
       const payload = await api.dashboard()
       setData(payload)
-      setCandidatePath((current) => current || payload.candidate_csv_path || '')
+      setCampaignPath((current) => current || payload.campaign_path || '')
       setError('')
       setMetric((current) => current || payload.config.outcome_columns[0] || '')
     } catch (caught) {
@@ -416,12 +430,26 @@ function App() {
     }
   }
 
-  const handleSetCandidatePath = async () => {
+  const handleBrowseCampaign = async () => {
+    setBusyCommand('BROWSE')
+    setNotice('')
+    setError('')
+    try {
+      const result = await api.browseCampaignFolder(campaignPath.trim())
+      if (!result.cancelled && result.path) setCampaignPath(result.path)
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Could not open the campaign folder picker.')
+    } finally {
+      setBusyCommand('')
+    }
+  }
+
+  const handleSetCampaignPath = async () => {
     setBusyCommand('SOURCE')
     setNotice('')
     setError('')
     try {
-      const result = await api.setCandidatePath(candidatePath.trim())
+      const result = await api.setCampaignPath(campaignPath.trim())
       setNotice(result.message)
       setCandidatePage(1)
       setCandidateFilter('ALL')
@@ -431,15 +459,15 @@ function App() {
         setCandidateResult(page)
       }
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : 'Could not set the candidate CSV path.')
+      setError(caught instanceof Error ? caught.message : 'Could not set the campaign directory.')
     } finally {
       setBusyCommand('')
     }
   }
 
   useEffect(() => {
-    if (data?.candidate_csv_path) setCandidatePath(data.candidate_csv_path)
-  }, [data?.candidate_csv_path])
+    if (data?.campaign_path) setCampaignPath(data.campaign_path)
+  }, [data?.campaign_path])
 
   const currentSection = NAV_ITEMS.find((item) => item.id === section)
   const history = data?.history || data?.status.history || []
@@ -513,8 +541,8 @@ function App() {
           {notice ? <div className="alert alert-success"><CheckCircle2 size={17} /><span>{notice}</span><button onClick={() => setNotice('')} aria-label="Dismiss notice"><XCircle size={16} /></button></div> : null}
 
           {section === 'overview' && data ? <>
-            <PageHeading title="Active learning overview" description="Global uncertainty exploration across the candidate design space." aside={<div className="updated-label"><Clock3 size={13} /> Updated {formatTime(data.status.last_updated || data.last_updated)}</div>} />
-            <CandidateSourcePanel path={candidatePath} activePath={data.candidate_csv_path} onPathChange={setCandidatePath} onApply={() => void handleSetCandidatePath()} busy={busyCommand === 'SOURCE'} workerAlive={data.worker_alive} workspace={data.workspace} />
+            <PageHeading title="Active learning overview" description="Global uncertainty exploration across the campaign candidate design space." aside={<div className="updated-label"><Clock3 size={13} /> Updated {formatTime(data.status.last_updated || data.last_updated)}</div>} />
+            <CampaignSourcePanel path={campaignPath} activePath={data.campaign_path} onPathChange={setCampaignPath} onBrowse={() => void handleBrowseCampaign()} onApply={() => void handleSetCampaignPath()} busy={busyCommand === 'SOURCE'} browseBusy={busyCommand === 'BROWSE'} workerAlive={data.worker_alive} workspace={data.workspace} experimentalDataPath={data.experimental_data_path} experimentIndexPath={data.experiment_index_path} campaign={data.campaign} campaignError={data.campaign_error} />
             <div className="stats-grid">
               <StatCard icon={<FlaskConical />} label="Candidate experiments" value={data.counts.total} hint="Total design space" />
               <StatCard icon={<CheckCircle2 />} label="Measured candidates" value={data.counts.completed} hint={`${data.counts.total ? formatPercent(data.counts.completed / data.counts.total) : '0%'} of candidate pool`} tone="green" />
@@ -532,7 +560,7 @@ function App() {
                 </div>
               </div>
               <div className="worker-controls">
-                <button className="action primary" disabled={!!busyCommand || data.worker_alive || !data.candidate_exists} onClick={() => void handleControl('START')}><Play size={13} /> {busyCommand === 'START' ? 'Starting…' : 'Start worker'}</button>
+                <button className="action primary" disabled={!!busyCommand || data.worker_alive || !data.campaign_valid} onClick={() => void handleControl('START')}><Play size={13} /> {busyCommand === 'START' ? 'Starting…' : 'Start worker'}</button>
                 <button className="action" disabled={!!busyCommand || !data.worker_alive || String(data.status.state).toUpperCase() === 'PAUSED'} onClick={() => void handleControl('PAUSE')}><Pause size={13} /> Pause</button>
                 <button className="action" disabled={!!busyCommand || (!data.worker_alive && !['PAUSED', 'STOPPED'].includes(String(data.status.state).toUpperCase()))} onClick={() => void handleControl('RESUME')}><Play size={13} /> Resume</button>
                 <button className="action danger" disabled={!!busyCommand || !data.worker_alive} onClick={() => void handleControl('STOP')}><Square size={12} /> Stop</button>
@@ -582,18 +610,18 @@ function App() {
           </> : null}
 
           {section === 'candidates' && data ? <>
-            <PageHeading title="Candidate pool" description="The complete Sobol design and its measured outcomes. The worker reads this file but never edits it." aside={<StatusPill value={data.candidate_exists ? 'CSV loaded' : 'CSV missing'} />} />
-            <CandidateSourcePanel path={candidatePath} activePath={data.candidate_csv_path} onPathChange={setCandidatePath} onApply={() => void handleSetCandidatePath()} busy={busyCommand === 'SOURCE'} workerAlive={data.worker_alive} workspace={data.workspace} />
-            <Panel title="Candidate pool summary" subtitle="Live counts from the selected CSV file." className="file-panel">
+            <PageHeading title="Candidate pool" description="All candidate experiments from the selected campaign. Brain reads the campaign files without modifying them." aside={<StatusPill value={data.campaign_valid ? 'Campaign ready' : 'Campaign not selected'} />} />
+            <CampaignSourcePanel path={campaignPath} activePath={data.campaign_path} onPathChange={setCampaignPath} onBrowse={() => void handleBrowseCampaign()} onApply={() => void handleSetCampaignPath()} busy={busyCommand === 'SOURCE'} browseBusy={busyCommand === 'BROWSE'} workerAlive={data.worker_alive} workspace={data.workspace} experimentalDataPath={data.experimental_data_path} experimentIndexPath={data.experiment_index_path} campaign={data.campaign} campaignError={data.campaign_error} />
+            <Panel title="Candidate pool summary" subtitle="Live counts from experimental_data.csv in the selected campaign directory." className="file-panel">
               <div className="file-tools">
                 <a className="action" href="/api/download/candidates"><ArrowDownToLine size={14} /> Download current CSV</a>
               </div>
               <div className="file-stats"><span><b>{data.counts.total.toLocaleString()}</b> candidates</span><span><b>{data.counts.completed.toLocaleString()}</b> completed</span><span><b>{data.counts.running.toLocaleString()}</b> running</span><span><b>{data.counts.not_started.toLocaleString()}</b> not started</span><span><b>{data.counts.failed.toLocaleString()}</b> failed</span></div>
             </Panel>
             <Panel title="Candidate records" subtitle="Use the status filter to inspect specific experiment states." action={<select className="select-control" value={candidateFilter} onChange={(event) => { setCandidateFilter(event.target.value); setCandidatePage(1) }}><option value="ALL">All states</option><option value="COMPLETED">Completed</option><option value="RUNNING">Running</option><option value="NOT_STARTED">Not started</option><option value="FAILED">Failed</option><option value="SKIPPED">Skipped</option></select>}>
-              <div className="table-scroll"><table><thead><tr><th>Candidate ID</th>{data.config.parameter_columns.map((name) => <th key={name}>{name}</th>)}{data.config.outcome_columns.map((name) => <th key={name}>{name}</th>)}<th>Status</th></tr></thead><tbody>
-                {candidateRows.map((row) => <tr key={String(row[data.config.candidate_id_column])}><td><b className="mono">{String(row[data.config.candidate_id_column] ?? '—')}</b></td>{data.config.parameter_columns.map((name) => <td key={name}>{formatNumber(row[name], 5)}</td>)}{data.config.outcome_columns.map((name) => <td key={name}>{formatNumber(row[name], 5)}</td>)}<td><StatusPill value={candidateState(row, data.config)} /></td></tr>)}
-                {!candidateRows.length ? <tr><td colSpan={data.config.parameter_columns.length + data.config.outcome_columns.length + 2}><EmptyState icon={<Database size={19} />} title="No candidate records" description="Import a valid CSV candidate pool to get started." /></td></tr> : null}
+              <div className="table-scroll"><table><thead><tr><th>Candidate index</th><th>Experiment ID</th><th>Experiment name</th>{data.config.parameter_columns.map((name) => <th key={name}>{name}</th>)}{data.config.outcome_columns.map((name) => <th key={name}>{name}</th>)}<th>Status</th></tr></thead><tbody>
+                {candidateRows.map((row) => <tr key={String(row[data.config.candidate_id_column])}><td><b className="mono">{String(row[data.config.candidate_id_column] ?? '—')}</b></td><td><b className="mono">{String(row.experiment_id ?? '—')}</b></td><td>{String(row.experiment_name ?? '—')}</td>{data.config.parameter_columns.map((name) => <td key={name}>{formatNumber(row[name], 5)}</td>)}{data.config.outcome_columns.map((name) => <td key={name}>{formatNumber(row[name], 5)}</td>)}<td><StatusPill value={candidateState(row, data.config)} /></td></tr>)}
+                {!candidateRows.length ? <tr><td colSpan={data.config.parameter_columns.length + data.config.outcome_columns.length + 4}><EmptyState icon={<Database size={19} />} title="No candidate records" description="Select a campaign directory containing experiment_index.yaml and experimental_data.csv to get started." /></td></tr> : null}
               </tbody></table></div>
               {candidateResult ? <Pagination page={candidatePage} limit={candidateResult.limit} total={candidateResult.total} onChange={setCandidatePage} /> : null}
             </Panel>
@@ -667,15 +695,16 @@ function App() {
             </Panel>
             <Panel title="Workspace files" subtitle="The same file-based handoff is retained; the React interface does not replace the CSV/YAML workflow.">
               <div className="workspace-files">
-                <div><Database size={16} /><b>candidate_pool.csv</b><span>Human-readable candidate design and experimental results. Worker reads only.</span></div>
-                <div><Target size={16} /><b>recommendations.csv</b><span>Append-only recommendation history and acquisition scores.</span></div>
-                <div><Activity size={16} /><b>status.yaml</b><span>Worker state, model diagnostics, uncertainty history and convergence flag.</span></div>
-                <div><Workflow size={16} /><b>control.yaml</b><span>Local START, PAUSE, RESUME and STOP commands.</span></div>
+                <div><Database size={16} /><b>experimental_data.csv</b><span>Campaign candidate IDs, experiment names, data paths, input parameters and measured outcomes. Read only.</span></div>
+                <div><Workflow size={16} /><b>experiment_index.yaml</b><span>Campaign ID, candidate-index mapping, selected indices and convergence flag. Read only for now.</span></div>
+                <div><Target size={16} /><b>recommendations.csv</b><span>Brain-owned recommendation history and acquisition scores.</span></div>
+                <div><Activity size={16} /><b>status.yaml</b><span>Brain worker state, model diagnostics, uncertainty history and convergence status.</span></div>
+                <div><Workflow size={16} /><b>control.yaml</b><span>Brain-local START, PAUSE, RESUME and STOP commands.</span></div>
               </div>
             </Panel>
           </> : null}
 
-          <footer className="app-footer">ACTIVE LEARNING WORKBENCH <span>·</span> Ax + BoTorch <span>·</span> Local CSV/YAML workspace <span>·</span> Independent from AUTOMATE-SDL</footer>
+          <footer className="app-footer">ACTIVE LEARNING WORKBENCH <span>·</span> Ax + BoTorch <span>·</span> Campaign folder input <span>·</span> Orchestration hand-off not connected</footer>
         </div>
       </main>
     </div>

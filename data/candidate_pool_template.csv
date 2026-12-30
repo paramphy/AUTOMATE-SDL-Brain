@@ -1,4 +1,0 @@
-candidate_id,temperature_C,composition_fraction,bandgap_eV,sheet_resistance_ohm_sq,experiment_status
-CAND-0001,380,0.20,,,NOT_STARTED
-CAND-0002,400,0.25,,,NOT_STARTED
-CAND-0003,420,0.30,,,NOT_STARTED
