@@ -1,18 +1,22 @@
 $ErrorActionPreference = 'Stop'
 $Root = $PSScriptRoot
 $Config = Join-Path $Root 'Caddyfile'
+$Installer = Join-Path $Root 'install_caddy.ps1'
+$CaddyExe = Join-Path $Root 'tools\caddy\caddy.exe'
 $Url = 'http://127.0.0.1:8080'
 
-$CaddyCommand = Get-Command caddy -ErrorAction SilentlyContinue
-if (-not $CaddyCommand) {
-    throw 'Caddy was not found on PATH. Install Caddy first; see the Caddy installation section in README.md.'
-}
 if (-not (Test-Path $Config)) {
     throw "Caddyfile not found: $Config"
 }
+if (-not (Test-Path $Installer)) {
+    throw "Caddy installer not found: $Installer"
+}
 
-$CaddyExe = $CaddyCommand.Source
-if (-not $CaddyExe) { $CaddyExe = $CaddyCommand.Name }
+# Installs the pinned local binary when it is missing or out of date.
+& $Installer
+if (-not (Test-Path $CaddyExe)) {
+    throw "Caddy executable was not installed: $CaddyExe"
+}
 
 Write-Host "Validating Caddy configuration: $Config"
 & $CaddyExe validate --config $Config --adapter caddyfile
