@@ -1,4 +1,4 @@
-# Bundled Caddy runtime
+# Windows Caddy runtime cache
 
 The Windows launcher stores the official Caddy executable here as:
 
