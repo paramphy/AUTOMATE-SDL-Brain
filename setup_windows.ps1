@@ -46,11 +46,13 @@ finally {
     Pop-Location
 }
 
+Write-Host 'Installing checksum-verified Caddy runtime...'
+& (Join-Path $Root 'install_caddy.ps1')
+
 Write-Host ''
 Write-Host 'Setup complete. Next:'
 Write-Host '  1. Edit config.yaml to match your CSV columns.'
 Write-Host '  2. Launch dashboard: .\start_dashboard.ps1'
 Write-Host '  3. Enter the full candidate CSV path on the Candidate Pool or Overview page.'
 Write-Host '  4. Start the worker from the dashboard.'
-Write-Host '  5. Development: use .\start_dev.ps1, or run start_backend.ps1 and start_frontend.ps1 separately.'
-Write-Host '  5. Development mode: use .\start_dev.ps1 (or start_backend.ps1 and start_frontend.ps1 separately).'
+Write-Host '  5. Development: use .\start_dev.ps1 (Caddy is bundled locally).'
