@@ -55,25 +55,47 @@ http://127.0.0.1:8765
 
 The local FastAPI server serves the built React application. It starts the Ax/BoTorch worker as a separate process when you select **Start worker** in the dashboard. Closing the browser does not stop the worker. Use the dashboard's **Stop** control to request a clean stop.
 
-## 3. Development mode (optional)
+## 3. Development mode
 
-Open two terminals from the project directory.
+Run the API and Vite development server separately. Open two terminals from the repository root.
 
-Terminal 1 — start the local API:
+### Windows PowerShell
 
-```powershell
-.\.venv\Scripts\python.exe .\run_dashboard.py
-```
-
-Terminal 2 — start Vite:
+Terminal 1 — backend:
 
 ```powershell
-cd frontend
-npm run dev
+.\start_backend.ps1
 ```
 
-Open `http://127.0.0.1:5173`. Vite proxies `/api` requests to the FastAPI server on port 8765. After frontend changes, create the production build with `npm run build` inside `frontend/`.
+Terminal 2 — frontend:
 
+```powershell
+.\start_frontend.ps1
+```
+
+Or launch both terminals and open the development URL with one command:
+
+```powershell
+.\start_dev.ps1
+```
+
+### Linux / macOS
+
+Terminal 1 — backend:
+
+```bash
+./start_backend.sh
+```
+
+Terminal 2 — frontend:
+
+```bash
+./start_frontend.sh
+```
+
+Open `http://127.0.0.1:5173`. Vite proxies `/api` requests to FastAPI on port 8765. Stop either development server with Ctrl+C in its terminal.
+
+The production launcher remains `start_dashboard.ps1` / `start_dashboard.sh`; it builds React and serves the built UI through FastAPI at `http://127.0.0.1:8765`.
 ## 4. Configure the candidate CSV
 
 Edit `config.yaml` so its column names match your Sobol-generated candidate pool and measurement-export CSV.

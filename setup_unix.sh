@@ -28,3 +28,4 @@ npm run build
 printf '\nSetup complete. Edit config.yaml to match your CSV columns.\n'
 printf 'Launch dashboard: %s/start_dashboard.sh\n' "$ROOT"
 printf 'Enter the full candidate CSV path on the Candidate Pool or Overview page.\n'
+printf 'Development mode: run ./start_backend.sh and ./start_frontend.sh in separate terminals.\n'
