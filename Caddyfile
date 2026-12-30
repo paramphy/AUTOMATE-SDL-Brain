@@ -1,0 +1,15 @@
+# Single local origin for the React development server and FastAPI API.
+# Keep this listener on loopback; it is intended for local development only.
+http://127.0.0.1:8080 {
+    bind 127.0.0.1
+
+    @api path /api /api/*
+    handle @api {
+        reverse_proxy 127.0.0.1:8765
+    }
+
+    # Vite also handles the React app's hot-module-reload WebSocket.
+    handle {
+        reverse_proxy 127.0.0.1:5173
+    }
+}
