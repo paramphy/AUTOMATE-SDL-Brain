@@ -21,4 +21,6 @@ config.local.yaml
 # Downloaded platform-specific Caddy runtime (installed by install_caddy.ps1).
 tools/caddy/caddy.exe
 tools/caddy/caddy.exe.new
+# Windows requires the executable extension to remain the final suffix.
+tools/caddy/caddy.new.exe
 tools/caddy/version.txt
