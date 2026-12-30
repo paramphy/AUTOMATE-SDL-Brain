@@ -14,11 +14,7 @@ import yaml
 
 from ax.api.client import Client
 from ax.api.configs import RangeParameterConfig
-from botorch.acquisition.active_learning import qNegIntegratedPosteriorVariance
-from botorch.fit import fit_gpytorch_mll
-from botorch.models import SingleTaskGP
-from gpytorch.mlls import ExactMarginalLogLikelihood
-
+from .models.registry import create_model_adapter
 from .paths import resolve_workspace_paths
 
 LOGGER = logging.getLogger(__name__)
@@ -86,6 +82,21 @@ class ActiveLearningEngine:
         self.status_column = str(config.get("experiment_status_column", "experiment_status"))
         self.parameter_columns = list(config.get("parameter_columns") or [])
         self.outcome_columns = list(config.get("outcome_columns") or [])
+
+        model_config = config.get("model") or {}
+        if isinstance(model_config, str):
+            model_config = {"name": model_config}
+        if not isinstance(model_config, dict):
+            raise ValueError("model must be a YAML mapping with name, plugin, and options.")
+        self.model_config = dict(model_config)
+        self.model_name = str(self.model_config.get("name", "exact_gp")).strip().lower()
+        self.model_options = self.model_config.get("options") or {}
+        if not isinstance(self.model_options, dict):
+            raise ValueError("model.options must be a YAML mapping.")
+        self.model_adapter = create_model_adapter(self.model_config)
+        self.model_display_name = self.model_adapter.display_name
+        self.acquisition_name = self.model_adapter.acquisition_name
+        self.score_prefix = self.model_adapter.score_prefix
 
         if not self.parameter_columns:
             raise ValueError("config.yaml must define at least one parameter_columns entry.")
@@ -344,20 +355,20 @@ class ActiveLearningEngine:
             y_std = y.std(dim=0, unbiased=False).clamp_min(1e-8)
             train_y = (y - y_mean) / y_std
 
-            model = SingleTaskGP(train_X=train_x, train_Y=train_y)
-            mll = ExactMarginalLogLikelihood(model.likelihood, model)
-            fit_gpytorch_mll(
-                mll,
-                optimizer_kwargs={"options": {"maxiter": 100}},
+            model = self.model_adapter.fit(train_x, train_y)
+            posterior_variance = torch.as_tensor(
+                self.model_adapter.posterior_variance(model, x_all),
+                dtype=x_all.dtype,
+                device=x_all.device,
             )
-            model.eval()
-            model.likelihood.eval()
-
-            with torch.no_grad():
-                posterior = model.posterior(x_all)
-                mean_posterior_sd = float(
-                    posterior.variance.clamp_min(1e-12).sqrt().mean().item()
+            if not torch.isfinite(posterior_variance).all():
+                raise ValueError(
+                    f"Model '{self.model_name}' returned non-finite posterior variances "
+                    f"for outcome '{metric}'."
                 )
+            mean_posterior_sd = float(
+                posterior_variance.clamp_min(1e-12).sqrt().mean().item()
+            )
 
             models[metric] = {
                 "model": model,
@@ -383,22 +394,27 @@ class ActiveLearningEngine:
     ) -> pd.DataFrame:
         """Select a rolling batch greedily, conditioning each pick on X_pending.
 
-        qNegIntegratedPosteriorVariance is maximized. Its integration points are
-        the whole fixed candidate design, so candidate selection minimizes the
-        integrated posterior variance over the global pool rather than optimizing
-        a single outcome value.
+        Each model adapter builds its acquisition using the complete candidate
+        pool as integration points. The same acquisition is used for each
+        outcome, with already selected batch members passed as X_pending.
         """
         if not candidate_positions:
             return pd.DataFrame()
 
         integration_points = x_all.unsqueeze(0)
         acquisitions = {
-            metric: qNegIntegratedPosteriorVariance(
+            metric: self.model_adapter.build_acquisition(
                 model=models[metric]["model"],
-                mc_points=integration_points,
+                integration_points=integration_points,
             )
             for metric in self.outcome_columns
         }
+        for metric, acquisition in acquisitions.items():
+            if not callable(acquisition) or not callable(getattr(acquisition, "set_X_pending", None)):
+                raise TypeError(
+                    f"Model '{self.model_name}' returned an invalid acquisition for '{metric}'. "
+                    "It must be callable and provide set_X_pending(X)."
+                )
 
         remaining = list(candidate_positions)
         selected_rows: list[dict[str, Any]] = []
@@ -441,7 +457,7 @@ class ActiveLearningEngine:
                 "combined_acquisition_score": float(combined_scores[best_local]),
             }
             for metric in self.outcome_columns:
-                row[f"qNIPV_{metric}"] = float(metric_scores[metric][best_local])
+                row[f"{self.score_prefix}_{metric}"] = float(metric_scores[metric][best_local])
             selected_rows.append(row)
 
             selected_x = x_all[candidate_position].unsqueeze(0)
@@ -522,8 +538,10 @@ class ActiveLearningEngine:
             ),
         }
         model_status = {
-            "type": "Independent exact Gaussian Processes",
-            "acquisition_function": "qNegIntegratedPosteriorVariance",
+            "name": self.model_name,
+            "type": self.model_display_name,
+            "acquisition_function": self.acquisition_name,
+            "options": self.model_options,
             "outcomes": outcome_status,
             "baseline_posterior_sd": baseline,
         }
@@ -613,8 +631,10 @@ class ActiveLearningEngine:
             status["phase"] = "WAITING_FOR_DATA"
             status["model"] = {
                 **(previous_status.get("model") or {}),
-                "type": "Independent exact Gaussian Processes",
-                "acquisition_function": "qNegIntegratedPosteriorVariance",
+                "name": self.model_name,
+                "type": self.model_display_name,
+                "acquisition_function": self.acquisition_name,
+                "options": self.model_options,
                 "observations": metric_counts,
                 "minimum_observations_per_metric": self.minimum_observations,
             }
