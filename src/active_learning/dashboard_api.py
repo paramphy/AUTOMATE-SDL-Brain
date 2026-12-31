@@ -15,6 +15,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from .campaign import load_campaign_data
+from .maps import apply_maps_mode
 from .paths import resolve_workspace_paths
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -45,7 +46,10 @@ def load_config() -> dict[str, Any]:
             raise HTTPException(status_code=500, detail=f"Could not read config.local.yaml: {error}") from error
         if isinstance(local, dict) and local.get("campaign_path"):
             payload["campaign_path"] = str(local["campaign_path"])
-    return payload
+    try:
+        return apply_maps_mode(payload)
+    except (TypeError, ValueError) as error:
+        raise HTTPException(status_code=500, detail=f"config.yaml: {error}") from error
 
 
 def workspace_paths(config: dict[str, Any]) -> dict[str, Path | None]:

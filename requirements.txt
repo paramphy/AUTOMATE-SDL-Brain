@@ -5,3 +5,10 @@ pandas>=2.0,<3
 PyYAML>=6.0,<7
 fastapi>=0.115,<1
 uvicorn[standard]>=0.30,<1
+
+# Experiment maps (maps.enabled)
+scikit-learn>=1.4,<2
+xarray>=2024.1
+h5netcdf>=1.3
+h5py>=3.10
+matplotlib>=3.8,<4

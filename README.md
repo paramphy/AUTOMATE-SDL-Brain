@@ -2,7 +2,12 @@
 
 A standalone, local Ax/BoTorch active-learning application with a React + TypeScript dashboard. Brain reads campaign files produced by AUTOMATE-SDL, models experimental outcomes, and records candidate recommendations and model-convergence status in its own workspace.
 
-Brain is intentionally separate from AUTOMATE-SDL. **The current version does not connect to the orchestrator or write to campaign files.** The campaign-directory selector is local for now; a later integration can receive the directory path from orchestration without changing the file contract.
+Brain is intentionally separate from AUTOMATE-SDL. **By default it does not write to campaign files.** With `handoff.enabled: true` it appends its recommendations to `selected_indices` in `experiment_index.yaml`, and AUTOMATE-SDL then runs them.
+
+Brain has two modes:
+
+- **Table mode** (default): one number per experiment and outcome, read from `experimental_data.csv`.
+- **Maps mode** (`maps.enabled: true`): whole combinatorial films, hundreds of points each, to learn phase regions. See [Learning from whole films](docs/MAPS.md).
 
 ## Campaign input contract
 
@@ -23,7 +28,7 @@ Brain validates that:
 - `experimental_data.csv` contains the same candidate indices and matching experiment IDs.
 - The CSV also contains `experiment_name`, `data_path`, and the configured numeric input parameters.
 
-The index file's `selected_indices` and `converged` values are displayed as campaign metadata. Brain does not modify either field yet.
+The index file's `selected_indices` and `converged` values are displayed as campaign metadata. Brain appends to `selected_indices` only when `handoff.enabled` is true, and never changes `converged`.
 
 ### Experimental data columns
 
@@ -32,7 +37,7 @@ The campaign CSV created by AUTOMATE-SDL includes:
 - `candidate_index`: stable 1-based candidate key.
 - `experiment_id` and `experiment_name`: identity from the campaign index.
 - `data_path`: expected experiment data directory.
-- Flattened experiment parameters.
+- Flattened experiment parameters. Settings inside lists are stored as JSON text; Brain reads the numbers in them as extra columns, such as `synthesis.post_processing.setpoints.steps[0].temperature_C`.
 
 Add the measured outcome columns named in `config.yaml` to `experimental_data.csv` when the result workflow is ready to populate them. They may initially be absent or blank; Brain treats missing values as unmeasured. The source campaign files are read-only from Brain's perspective.
 
@@ -158,7 +163,7 @@ Brain reads these files from the selected campaign directory:
 - `experimental_data.csv`
 - `experiment_index.yaml`
 
-It does not write to, copy, or rename them. Brain-owned output is placed separately under `data/runs/`, with a distinct workspace for each selected campaign path:
+It does not copy or rename them, and writes to them only for the optional hand-off (`selected_indices`). Brain-owned output is placed separately under `data/runs/`, with a distinct workspace for each selected campaign path:
 
 ```text
 data/
@@ -178,7 +183,7 @@ data/
 
 Each campaign path gets its own output workspace so that recommendations and model history do not mix between campaigns. Re-selecting the same campaign directory returns to its existing Brain workspace.
 
-**Orchestration hand-off is not enabled yet.** Brain currently reads campaign metadata for validation and display only. It does not append to `experiment_index.yaml`, update `selected_indices`, set `converged`, or import experiments into AUTOMATE-SDL.
+**Orchestration hand-off is off by default.** Set `handoff.enabled: true` to let Brain append its recommendations to `selected_indices`; AUTOMATE-SDL then starts those experiments without a person choosing them. Brain never sets `converged`.
 
 ## Dashboard sections
 
@@ -213,7 +218,7 @@ Control commands can be sent from a second terminal:
 .\.venv\Scripts\python.exe .\run.py --stop
 ```
 
-The worker checks the Brain-local `control.yaml` on each polling cycle. It does not modify the selected campaign directory.
+The worker checks the Brain-local `control.yaml` on each polling cycle. It does not modify the selected campaign directory, apart from the optional hand-off.
 
 ## Configuration reference
 

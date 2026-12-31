@@ -9,6 +9,7 @@ from typing import Any
 import yaml
 
 from .engine import ActiveLearningEngine, atomic_write_yaml, read_yaml
+from .maps import maps_enabled
 
 
 def load_config(config_path: Path) -> dict[str, Any]:
@@ -27,6 +28,10 @@ def load_config(config_path: Path) -> dict[str, Any]:
 
 def make_engine(config_path: Path) -> ActiveLearningEngine:
     config = load_config(config_path)
+    if maps_enabled(config):
+        from .map_engine import MapEngine
+
+        return MapEngine(config=config, project_root=config_path.parent)
     return ActiveLearningEngine(config=config, project_root=config_path.parent)
 
 
