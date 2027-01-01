@@ -86,8 +86,9 @@ def test_candidate_state_supports_partial_outcomes(engine):
     assert states.iloc[1] == "RUNNING"
     assert states.iloc[2] == "FAILED"
 
-    assert len(engine.metric_training_frame(frame, "outcome_a")) == 6
-    assert len(engine.metric_training_frame(frame, "outcome_b")) == 5
+    # Running and failed experiments are not used, even when a number is present.
+    assert len(engine.metric_training_frame(frame, "outcome_a")) == 4
+    assert len(engine.metric_training_frame(frame, "outcome_b")) == 3
 
 
 def test_fixed_parameters_are_not_active_gp_dimensions(engine):

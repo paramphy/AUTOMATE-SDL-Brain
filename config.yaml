@@ -28,3 +28,30 @@ score_chunk_size: 16
 random_seed: 20261230
 convergence_window: 4
 plateau_relative_change: 0.01
+
+# ----------------------------------------------------------------------
+# Experiment maps: learn from whole films instead of one number per film. See docs/MAPS.md.
+# When enabled, parameter_columns, outcome_columns and model above are not used.
+# minimum_observations_per_metric then counts films, not points.
+maps:
+  enabled: false
+  results_file: results.nc          # in each experiment's data folder
+  composition:
+    name: Cu_fraction
+    column: materials.stoichiometry.Cu
+    ratio_to: [materials.stoichiometry.Cu, materials.stoichiometry.Zn]
+    half_width: 0.08                # gradient from the centre to the edge of a film
+    plugin: null                    # module:function of your own composition model
+  settings:                         # one value per film
+    - {name: temperature_C, column: "synthesis.post_processing.setpoints.steps[0].temperature_C"}
+  # Add one variable at a time. Others written by the Campaign Manager:
+  #  - {name: time_min, column: "synthesis.post_processing.setpoints.steps[0].time_min", scale: log}
+  #  - {name: gas_pressure_hPa, column: "synthesis.post_processing.setpoints.steps[0].gas_pressures_hPa.Argon", scale: log}
+  #  - {name: heating_rate, column: "synthesis.post_processing.setpoints.steps[0].ramp_C/min", scale: log}
+  #  - {name: cooling_rate, column: "synthesis.post_processing.setpoints.cool_-C/min", scale: log}
+  points_per_film: 25               # how many independent points one film is worth
+  groups: null                      # number of k-means groups; empty = choose from the data
+
+# Let AUTOMATE-SDL run the recommended films without a person choosing them.
+handoff:
+  enabled: false

@@ -7,6 +7,8 @@ import numpy as np
 import pandas as pd
 import yaml
 
+from .maps import add_map_columns, apply_maps_mode, expand_json_columns, maps_enabled
+
 INDEX_FILENAME = "experiment_index.yaml"
 DATA_FILENAME = "experimental_data.csv"
 
@@ -111,6 +113,8 @@ def load_campaign_data(
         raise ValueError(f"Could not read {DATA_FILENAME}: {error}") from error
     if frame.empty:
         raise ValueError(f"{DATA_FILENAME} contains no candidate rows.")
+    # Settings inside lists (processing temperature, time, ramp...) arrive as JSON text.
+    frame = expand_json_columns(frame)
 
     missing_campaign_columns = sorted(CAMPAIGN_COLUMNS - set(frame.columns))
     if missing_campaign_columns:
@@ -149,6 +153,10 @@ def load_campaign_data(
             "The experiment_id mapping in experimental_data.csv does not match "
             f"experiment_index.yaml (candidate indices: {examples})."
         )
+
+    if maps_enabled(config):
+        config = apply_maps_mode(config)
+        frame = add_map_columns(frame, campaign, config)
 
     id_column = str(config.get("candidate_id_column", "candidate_index"))
     if id_column not in frame.columns:

@@ -15,6 +15,7 @@ import yaml
 from ax.api.client import Client
 from ax.api.configs import RangeParameterConfig
 from .campaign import load_campaign_data
+from .handoff import append_selected
 from .models.registry import create_model_adapter
 from .paths import resolve_workspace_paths
 
@@ -116,6 +117,9 @@ class ActiveLearningEngine:
         self.poll_seconds = max(2.0, float(config.get("poll_interval_seconds", 10)))
         self.score_chunk_size = max(1, int(config.get("score_chunk_size", 16)))
         self.seed = int(config.get("random_seed", 20261230))
+        self.handoff = bool((config.get("handoff") or {}).get("enabled", False))
+        if self.handoff and self.id_column != "candidate_index":
+            raise ValueError("handoff needs candidate_id_column: candidate_index.")
         self.convergence_window = max(3, int(config.get("convergence_window", 4)))
         self.plateau_relative_change = max(0.0, float(config.get("plateau_relative_change", 0.01)))
 
@@ -698,6 +702,16 @@ class ActiveLearningEngine:
         })
         return self.write_status(previous_status, **status)
 
+    def hand_off(self) -> None:
+        """Pass waiting recommendations to AUTOMATE-SDL. Repeating this is harmless."""
+        recommendations = self.read_recommendations()
+        if not self.handoff or recommendations.empty or self.campaign_path is None:
+            return
+        waiting = recommendations["recommendation_status"].astype(str).str.upper() == "RECOMMENDED"
+        added = append_selected(self.campaign_path, recommendations.loc[waiting, self.id_column].astype(int).tolist())
+        if added:
+            LOGGER.info("Handed candidates %s to AUTOMATE-SDL.", added)
+
     def run(self, once: bool = False) -> None:
         self.log_dir.mkdir(parents=True, exist_ok=True)
         LOGGER.info("Active-learning process started, PID=%s", os.getpid())
@@ -736,6 +750,7 @@ class ActiveLearningEngine:
 
                 try:
                     status = self.run_cycle(status)
+                    self.hand_off()
                     LOGGER.info(
                         "Cycle complete: state=%s phase=%s iteration=%s",
                         status.get("state"),
@@ -766,10 +781,11 @@ class ActiveLearningEngine:
                         state="ERROR",
                         phase="ERROR",
                         last_error=f"{type(error).__name__}: {error}",
-                        message="The active-learning worker encountered an error. Check logs/active_learning.log.",
+                        message="This cycle failed and will be tried again. Check logs/active_learning.log.",
                     )
 
-                if once or status.get("state") in {"COMPLETED", "ERROR"}:
+                # An error can be temporary, such as a file caught halfway through a copy: try again.
+                if once or status.get("state") == "COMPLETED":
                     return
                 time.sleep(self.poll_seconds)
         finally:
